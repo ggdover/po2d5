@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ASHEN EXILE — Sprite Editor</title>
+<style>
+  :root {
+    --bg: #14121c; --panel: #1c1926; --panel2: #221e30; --edge: #322d45;
+    --text: #cfc9e0; --dim: #7d7694; --accent: #e8a03c; --accent2: #6ad8ff;
+    --danger: #e05a5a; --ok: #7ddb5a;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 13px/1.45 ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+    display: grid; grid-template-rows: auto 1fr auto;
+    grid-template-columns: 230px 1fr 270px;
+    grid-template-areas: "top top top" "side main right" "status status status";
+    overflow: hidden; user-select: none;
+  }
+  /* ---------- toolbar ---------- */
+  #topbar {
+    grid-area: top; display: flex; align-items: center; gap: 6px;
+    background: var(--panel); border-bottom: 1px solid var(--edge); padding: 6px 10px;
+    flex-wrap: wrap;
+  }
+  #topbar .brand { color: var(--accent); font-weight: bold; letter-spacing: 1px; margin-right: 8px; }
+  .tbtn, select, input[type=text] {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--edge);
+    border-radius: 4px; padding: 4px 8px; font: inherit; cursor: pointer;
+  }
+  .tbtn:hover { border-color: var(--accent); }
+  .tbtn.active { background: var(--accent); color: #14121c; border-color: var(--accent); }
+  .tbtn.warn:hover { border-color: var(--danger); color: var(--danger); }
+  .sep { width: 1px; align-self: stretch; background: var(--edge); margin: 0 4px; }
+  #colorswatch {
+    width: 26px; height: 26px; border: 1px solid var(--edge); border-radius: 4px; cursor: pointer;
+    background-image: linear-gradient(45deg,#333 25%,transparent 25%,transparent 75%,#333 75%),
+      linear-gradient(45deg,#333 25%,#222 25%,#222 75%,#333 75%);
+    background-size: 10px 10px; background-position: 0 0, 5px 5px; position: relative;
+  }
+  #colorswatch::after { content: ""; position: absolute; inset: 0; background: var(--cur, #fff); border-radius: 3px; }
+  #hex { width: 86px; }
+  #alpha { width: 70px; }
+  label.chk { color: var(--dim); cursor: pointer; white-space: nowrap; }
+  label.chk input { vertical-align: -2px; }
+  /* ---------- sidebar ---------- */
+  #side {
+    grid-area: side; background: var(--panel); border-right: 1px solid var(--edge);
+    overflow-y: auto; padding: 8px;
+  }
+  #search { width: 100%; margin-bottom: 8px; cursor: text; }
+  .cat { color: var(--accent); margin: 10px 0 4px; text-transform: uppercase; font-size: 11px; letter-spacing: 1px; }
+  .item {
+    padding: 3px 6px; border-radius: 4px; cursor: pointer; display: flex; align-items: center; gap: 6px;
+    color: var(--text);
+  }
+  .item:hover { background: var(--panel2); }
+  .item.sel { background: var(--panel2); outline: 1px solid var(--accent); }
+  .item .dot { width: 7px; height: 7px; border-radius: 50%; background: transparent; flex: none; }
+  .item.override .dot { background: var(--accent2); }
+  .item .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* ---------- main canvas ---------- */
+  #main { grid-area: main; position: relative; overflow: hidden; background: #0d0b14; }
+  #cv { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  /* ---------- right panel ---------- */
+  #right {
+    grid-area: right; background: var(--panel); border-left: 1px solid var(--edge);
+    overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 12px;
+  }
+  #right h3 { color: var(--accent); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px; }
+  #info { color: var(--dim); white-space: pre-wrap; }
+  #palette { display: flex; flex-wrap: wrap; gap: 3px; }
+  #palette .sw {
+    width: 18px; height: 18px; border: 1px solid var(--edge); border-radius: 3px; cursor: pointer;
+    background-image: linear-gradient(45deg,#333 25%,transparent 25%,transparent 75%,#333 75%),
+      linear-gradient(45deg,#333 25%,#222 25%,#222 75%,#333 75%);
+    background-size: 8px 8px; background-position: 0 0, 4px 4px; position: relative;
+  }
+  #palette .sw::after { content: ""; position: absolute; inset: 0; background: var(--c); border-radius: 2px; }
+  #palette .sw:hover { border-color: var(--accent); }
+  #prevwrap { background: var(--panel2); border: 1px solid var(--edge); border-radius: 4px; padding: 6px; }
+  #prev { image-rendering: pixelated; display: block; margin: 0 auto; background:
+    linear-gradient(45deg,#2a2637 25%,transparent 25%,transparent 75%,#2a2637 75%),
+    linear-gradient(45deg,#2a2637 25%,#211d2e 25%,#211d2e 75%,#2a2637 75%);
+    background-size: 12px 12px; background-position: 0 0, 6px 6px; }
+  .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+  .row .tbtn { padding: 2px 7px; }
+  input[type=range] { accent-color: var(--accent); }
+  /* ---------- status bar ---------- */
+  #status {
+    grid-area: status; background: var(--panel); border-top: 1px solid var(--edge);
+    padding: 4px 10px; color: var(--dim); display: flex; gap: 18px; white-space: nowrap; overflow: hidden;
+  }
+  #status .dirty { color: var(--accent); }
+  #toasts { position: fixed; bottom: 34px; right: 290px; display: flex; flex-direction: column; gap: 6px; z-index: 10; }
+  .toast {
+    background: var(--panel2); border: 1px solid var(--edge); border-left: 3px solid var(--accent);
+    padding: 8px 12px; border-radius: 4px; max-width: 420px; white-space: pre-wrap;
+  }
+  .toast.err { border-left-color: var(--danger); }
+  .toast.ok { border-left-color: var(--ok); }
+</style>
+</head>
+<body>
+  <div id="topbar">
+    <span class="brand">ASHEN EXILE · SPRITES</span>
+    <button class="tbtn tool" data-tool="pencil"  title="Pencil (P)">✏ pencil</button>
+    <button class="tbtn tool" data-tool="eraser"  title="Eraser (E)">◻ eraser</button>
+    <button class="tbtn tool" data-tool="fill"    title="Flood fill (F)">▩ fill</button>
+    <button class="tbtn tool" data-tool="line"    title="Line (L)">╱ line</button>
+    <button class="tbtn tool" data-tool="rect"    title="Rectangle — hold Shift for filled (R)">▭ rect</button>
+    <button class="tbtn tool" data-tool="picker"  title="Eyedropper (I) — or Alt+click any time">⧉ pick</button>
+    <button class="tbtn tool" data-tool="replace" title="Replace color: click a pixel to swap that exact color for the current one (X)">⇄ replace</button>
+    <select id="scope" title="Scope for fill / replace">
+      <option value="frame">this frame</option>
+      <option value="all">whole sheet</option>
+    </select>
+    <div class="sep"></div>
+    <div id="colorswatch" title="Current color — click to open picker"></div>
+    <input type="text" id="hex" value="#ffffff" spellcheck="false" title="Hex color">
+    <input type="range" id="alpha" min="0" max="255" value="255" title="Alpha">
+    <input type="color" id="native" style="width:0;height:0;opacity:0;position:absolute">
+    <div class="sep"></div>
+    <button class="tbtn" id="undo" title="Undo (Ctrl+Z)">↩ undo</button>
+    <button class="tbtn" id="redo" title="Redo (Ctrl+Shift+Z)">↪ redo</button>
+    <div class="sep"></div>
+    <label class="chk"><input type="checkbox" id="showGrid" checked> grid</label>
+    <label class="chk"><input type="checkbox" id="showFrames" checked> frames</label>
+    <label class="chk"><input type="checkbox" id="showAnchors"> anchors</label>
+    <button class="tbtn" id="fit" title="Fit sprite in view (0)">fit</button>
+    <div class="sep"></div>
+    <button class="tbtn" id="save" title="Save override — the game loads it at boot (Ctrl+S)">💾 save</button>
+    <button class="tbtn warn" id="revert" title="Delete the override and go back to the generated sprite">⟲ revert</button>
+    <button class="tbtn" id="download" title="Download PNG">⇩ png</button>
+    <button class="tbtn" id="upload" title="Replace with a PNG file (must be the same size)">⇧ import</button>
+    <input type="file" id="file" accept="image/png" style="display:none">
+    <button class="tbtn" id="reexport" title="Re-run cargo --export-sprites to refresh generated sprites + manifest">⚙ re-export</button>
+  </div>
+
+  <div id="side"><input type="text" id="search" placeholder="filter…"><div id="list"></div></div>
+  <div id="main"><canvas id="cv"></canvas></div>
+
+  <div id="right">
+    <div><h3>Sprite</h3><div id="info">—</div></div>
+    <div id="animbox" style="display:none">
+      <h3>Animation</h3>
+      <div class="row"><select id="animsel"></select>
+        <button class="tbtn" id="play">▶</button>
+        <span id="fpslabel" style="color:var(--dim)"></span></div>
+      <div class="row" id="dirrow"><span style="color:var(--dim)">dir</span>
+        <input type="range" id="dir" min="0" max="7" value="4" style="flex:1">
+        <span id="dirlabel">4</span></div>
+      <div class="row"><span style="color:var(--dim)">frame</span>
+        <input type="range" id="frame" min="0" max="3" value="0" style="flex:1">
+        <span id="framelabel">0</span></div>
+      <div id="prevwrap"><canvas id="prev" width="44" height="40"></canvas></div>
+      <div class="row"><span style="color:var(--dim)">preview zoom</span>
+        <input type="range" id="pzoom" min="1" max="10" value="4"></div>
+      <div class="row"><button class="tbtn" id="gotoframe" title="Center the editor view on this frame cell">go to frame</button></div>
+    </div>
+    <div><h3>Palette <span id="palcount" style="color:var(--dim)"></span></h3><div id="palette"></div></div>
+    <div><h3>Help</h3><div id="info2" style="color:var(--dim)">
+P pencil · E eraser · F fill · L line · R rect · I pick · X replace<br>
+Alt+click = eyedropper · Space/middle-drag = pan · wheel = zoom<br>
+Ctrl+Z / Ctrl+Shift+Z undo/redo · Ctrl+S save · 0 fit<br>
+Dbl-click a frame cell to zoom to it.<br><br>
+Saved overrides live in <b>assets/sprites/</b> and are loaded by the game at boot. “revert” deletes the override.
+    </div></div>
+  </div>
+
+  <div id="status">
+    <span id="st_name">no sprite</span><span id="st_pos"></span><span id="st_cell"></span>
+    <span id="st_zoom"></span><span id="st_state"></span>
+  </div>
+  <div id="toasts"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const DIR_NAMES = ["E","SE","S","SW","W","NW","N","NE"]; // dir_vec order in util.rs
+
+// ---------------- state ----------------
+let manifest = [];            // entries from manifest.json
+let overrides = new Set();
+let cur = null;               // current manifest entry
+let iw = 0, ih = 0;           // image size
+let data = null;              // Uint8ClampedArray RGBA
+const buf = document.createElement("canvas"); // offscreen, image-sized
+const bctx = buf.getContext("2d");
+let zoom = 6, ox = 40, oy = 40;
+let tool = "pencil";
+let color = [255, 255, 255, 255];
+let undoStack = [], redoStack = [], dirtyFlag = false;
+let mouse = { x: -1, y: -1, imgx: -1, imgy: -1, down: false, panning: false, sx: 0, sy: 0 };
+let stroke = null;            // {backup, minx,miny,maxx,maxy, startx,starty}
+let spaceHeld = false;
+let playing = true, prevT0 = performance.now();
+
+const cv = $("cv"), ctx = cv.getContext("2d");
+
+// ---------------- helpers ----------------
+function toast(msg, cls) {
+  const el = document.createElement("div");
+  el.className = "toast " + (cls || "");
+  el.textContent = msg;
+  $("toasts").appendChild(el);
+  setTimeout(() => el.remove(), 4000);
+}
+const hex2 = n => n.toString(16).padStart(2, "0");
+const colHex = c => "#" + hex2(c[0]) + hex2(c[1]) + hex2(c[2]);
+function setColor(c) {
+  color = c.slice();
+  $("hex").value = colHex(c);
+  $("alpha").value = c[3];
+  document.getElementById("colorswatch").style.setProperty("--cur",
+    `rgba(${c[0]},${c[1]},${c[2]},${c[3] / 255})`);
+}
+function parseHex(s) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(s.trim());
+  if (!m) return null;
+  const v = parseInt(m[1], 16);
+  return [v >> 16 & 255, v >> 8 & 255, v & 255];
+}
+
+// frame cell geometry: returns {fw,fh,cols,rows} or null
+function grid() {
+  if (!cur || !cur.fw) return null;
+  return { fw: cur.fw, fh: cur.fh, cols: Math.floor(cur.w / cur.fw), rows: Math.floor(cur.h / cur.fh) };
+}
+// which anim/dir/frame does sheet row/col belong to
+function cellInfo(cx, cyr) {
+  if (!cur || !cur.anims) return null;
+  for (const a of cur.anims) {
+    const dirs = cur.dirs > 1 ? cur.dirs : 1;
+    if (cyr >= a.row && cyr < a.row + dirs) {
+      return { anim: a, dir: cyr - a.row, frame: cx, used: cx < a.frames };
+    }
+  }
+  return null;
+}
+
+// ---------------- pixel ops ----------------
+const idx = (x, y) => (y * iw + x) * 4;
+function getPx(x, y) { const i = idx(x, y); return [data[i], data[i + 1], data[i + 2], data[i + 3]]; }
+function setPx(x, y, c) {
+  if (x < 0 || y < 0 || x >= iw || y >= ih) return;
+  const i = idx(x, y);
+  data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = c[3];
+  if (stroke) {
+    stroke.minx = Math.min(stroke.minx, x); stroke.maxx = Math.max(stroke.maxx, x);
+    stroke.miny = Math.min(stroke.miny, y); stroke.maxy = Math.max(stroke.maxy, y);
+  }
+}
+function flushBuf() { bctx.putImageData(new ImageData(data, iw, ih), 0, 0); }
+
+function linePixels(x0, y0, x1, y1, fn) {
+  const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  for (;;) {
+    fn(x0, y0);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+function cellBounds(x, y) {
+  const g = grid();
+  if (g && $("scope").value === "frame") {
+    const cx = Math.floor(x / g.fw), cy = Math.floor(y / g.fh);
+    return { x0: cx * g.fw, y0: cy * g.fh, x1: Math.min(iw, (cx + 1) * g.fw), y1: Math.min(ih, (cy + 1) * g.fh) };
+  }
+  return { x0: 0, y0: 0, x1: iw, y1: ih };
+}
+function floodFill(x, y, c) {
+  const b = cellBounds(x, y);
+  const t = getPx(x, y);
+  if (t[0] === c[0] && t[1] === c[1] && t[2] === c[2] && t[3] === c[3]) return;
+  const st = [[x, y]];
+  const match = (px, py) => {
+    const i = idx(px, py);
+    return data[i] === t[0] && data[i + 1] === t[1] && data[i + 2] === t[2] && data[i + 3] === t[3];
+  };
+  while (st.length) {
+    const [px, py] = st.pop();
+    if (px < b.x0 || py < b.y0 || px >= b.x1 || py >= b.y1 || !match(px, py)) continue;
+    setPx(px, py, c);
+    st.push([px + 1, py], [px - 1, py], [px, py + 1], [px, py - 1]);
+  }
+}
+function replaceColor(x, y, c) {
+  const b = cellBounds(x, y);
+  const t = getPx(x, y);
+  for (let py = b.y0; py < b.y1; py++)
+    for (let px = b.x0; px < b.x1; px++) {
+      const i = idx(px, py);
+      if (data[i] === t[0] && data[i + 1] === t[1] && data[i + 2] === t[2] && data[i + 3] === t[3])
+        setPx(px, py, c);
+    }
+}
+
+// ---------------- undo ----------------
+function strokeStart() {
+  stroke = { backup: data.slice(), minx: 1e9, miny: 1e9, maxx: -1, maxy: -1,
+             startx: mouse.imgx, starty: mouse.imgy };
+}
+function strokeEnd() {
+  if (!stroke) return;
+  if (stroke.maxx >= 0) {
+    const x = stroke.minx, y = stroke.miny,
+          w = stroke.maxx - stroke.minx + 1, h = stroke.maxy - stroke.miny + 1;
+    const before = new Uint8ClampedArray(w * h * 4), after = new Uint8ClampedArray(w * h * 4);
+    for (let r = 0; r < h; r++) {
+      const src = ((y + r) * iw + x) * 4;
+      before.set(stroke.backup.subarray(src, src + w * 4), r * w * 4);
+      after.set(data.subarray(src, src + w * 4), r * w * 4);
+    }
+    undoStack.push({ x, y, w, h, before, after });
+    if (undoStack.length > 100) undoStack.shift();
+    redoStack = [];
+    markDirty(true);
+  }
+  stroke = null;
+}
+function applyPatch(p, which) {
+  const src = which === "before" ? p.before : p.after;
+  for (let r = 0; r < p.h; r++)
+    data.set(src.subarray(r * p.w * 4, (r + 1) * p.w * 4), ((p.y + r) * iw + p.x) * 4);
+  flushBuf(); render(); buildPalette();
+}
+function doUndo() { const p = undoStack.pop(); if (!p) return; redoStack.push(p); applyPatch(p, "before"); markDirty(true); }
+function doRedo() { const p = redoStack.pop(); if (!p) return; undoStack.push(p); applyPatch(p, "after"); markDirty(true); }
+function markDirty(d) { dirtyFlag = d; updateStatus(); }
+
+// ---------------- loading ----------------
+async function loadManifest() {
+  const r = await fetch("/api/manifest");
+  const j = await r.json();
+  if (j.error) { toast(j.error, "err"); manifest = []; return; }
+  manifest = j.entries;
+  overrides = new Set(await (await fetch("/api/overrides")).json());
+  buildList();
+}
+async function loadSprite(entry, gen) {
+  if (dirtyFlag && !confirm("Discard unsaved changes to " + cur.name + "?")) return;
+  cur = entry;
+  const url = `/sprite/${entry.name}.png?${gen ? "v=gen&" : ""}t=${Date.now()}`;
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+  iw = img.naturalWidth; ih = img.naturalHeight;
+  buf.width = iw; buf.height = ih;
+  bctx.clearRect(0, 0, iw, ih);
+  bctx.drawImage(img, 0, 0);
+  data = bctx.getImageData(0, 0, iw, ih).data;
+  undoStack = []; redoStack = []; dirtyFlag = false; stroke = null;
+  fitView(); buildPalette(); buildAnimPanel(); buildInfo(); buildList(); updateStatus();
+}
+function fitView() {
+  const r = $("main").getBoundingClientRect();
+  zoom = Math.max(0.25, Math.min(24, Math.floor(Math.min((r.width - 60) / iw, (r.height - 60) / ih) * 4) / 4));
+  if (zoom >= 1) zoom = Math.floor(zoom);
+  ox = Math.floor((r.width - iw * zoom) / 2);
+  oy = Math.floor((r.height - ih * zoom) / 2);
+  render();
+}
+
+// ---------------- sidebar ----------------
+const CATS = [["actors", "Actors"], ["effects", "Effects"], ["projectiles", "Projectiles"],
+              ["pickups", "Pickups"], ["environment", "Environment"], ["decals", "Decals"], ["icons", "Icons"]];
+function buildList() {
+  const q = $("search").value.toLowerCase();
+  const list = $("list");
+  list.innerHTML = "";
+  for (const [cat, label] of CATS) {
+    const items = manifest.filter(e => e.category === cat && e.name.includes(q));
+    if (!items.length) continue;
+    const h = document.createElement("div"); h.className = "cat"; h.textContent = label;
+    list.appendChild(h);
+    for (const e of items) {
+      const el = document.createElement("div");
+      el.className = "item" + (overrides.has(e.name) ? " override" : "") + (cur === e ? " sel" : "");
+      el.innerHTML = `<span class="dot" title="edited"></span><span class="nm">${e.name}</span>`;
+      el.onclick = () => loadSprite(e);
+      list.appendChild(el);
+    }
+  }
+}
+
+// ---------------- right panel ----------------
+function buildInfo() {
+  let s = `${cur.name}\n${cur.w}×${cur.h} px`;
+  if (cur.fw) s += `  ·  frame ${cur.fw}×${cur.fh}`;
+  if (cur.dirs > 1) s += `\n${cur.dirs} directions`;
+  if (cur.ax !== undefined && cur.kind !== "sheet") s += `\nanchor (${cur.ax}, ${cur.ay})`;
+  if (cur.kind === "sheet") s += `\nanchor (${cur.ax}, ${cur.ay}) per frame`;
+  if (cur.tinted) s += `\ntinted silhouette auto-derived`;
+  s += overrides.has(cur.name) ? `\nstatus: EDITED (override saved)` : `\nstatus: generated`;
+  $("info").textContent = s;
+}
+function buildAnimPanel() {
+  const box = $("animbox");
+  if (!cur.anims || !cur.anims.length) { box.style.display = "none"; return; }
+  box.style.display = "";
+  const sel = $("animsel");
+  sel.innerHTML = "";
+  for (let i = 0; i < cur.anims.length; i++) {
+    const a = cur.anims[i];
+    const o = document.createElement("option");
+    o.value = i; o.textContent = `${a.id} · ${a.frames}f @ ${a.fps}fps${a.looped ? " ↻" : ""}`;
+    sel.appendChild(o);
+  }
+  sel.value = 0;
+  $("dirrow").style.display = cur.dirs > 1 ? "" : "none";
+  syncAnimUI();
+}
+function curAnim() { return cur && cur.anims ? cur.anims[+$("animsel").value] : null; }
+function syncAnimUI() {
+  const a = curAnim(); if (!a) return;
+  $("frame").max = a.frames - 1;
+  if (+$("frame").value > a.frames - 1) $("frame").value = 0;
+  $("fpslabel").textContent = a.fps + " fps";
+  $("dir").max = (cur.dirs || 1) - 1;
+  $("dirlabel").textContent = cur.dirs > 1 ? DIR_NAMES[+$("dir").value] : "";
+  const z = +$("pzoom").value;
+  $("prev").width = cur.fw * z; $("prev").height = cur.fh * z;
+}
+function drawPreview(now) {
+  const a = curAnim();
+  if (!a || $("animbox").style.display === "none") return;
+  let f;
+  if (playing) {
+    f = Math.floor((now - prevT0) / 1000 * a.fps) % a.frames;
+    $("frame").value = f;
+  } else f = +$("frame").value;
+  $("framelabel").textContent = f;
+  const d = cur.dirs > 1 ? +$("dir").value : 0;
+  const p = $("prev"), pc = p.getContext("2d");
+  pc.imageSmoothingEnabled = false;
+  pc.clearRect(0, 0, p.width, p.height);
+  pc.drawImage(buf, f * cur.fw, (a.row + d) * cur.fh, cur.fw, cur.fh, 0, 0, p.width, p.height);
+}
+function buildPalette() {
+  if (!data) return;
+  const counts = new Map();
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] === 0) continue;
+    const k = (data[i] << 24 | data[i + 1] << 16 | data[i + 2] << 8 | data[i + 3]) >>> 0;
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 64);
+  const pal = $("palette");
+  pal.innerHTML = "";
+  for (const [k] of sorted) {
+    const c = [k >>> 24, k >>> 16 & 255, k >>> 8 & 255, k & 255];
+    const el = document.createElement("div");
+    el.className = "sw";
+    el.style.setProperty("--c", `rgba(${c[0]},${c[1]},${c[2]},${c[3] / 255})`);
+    el.title = colHex(c) + " a" + c[3];
+    el.onclick = () => setColor(c);
+    pal.appendChild(el);
+  }
+  $("palcount").textContent = `(${counts.size} colors)`;
+}
+
+// ---------------- rendering ----------------
+let checker = null;
+function makeChecker() {
+  const c = document.createElement("canvas"); c.width = c.height = 16;
+  const g = c.getContext("2d");
+  g.fillStyle = "#26223300"; g.fillStyle = "#211d2e"; g.fillRect(0, 0, 16, 16);
+  g.fillStyle = "#2a2637"; g.fillRect(0, 0, 8, 8); g.fillRect(8, 8, 8, 8);
+  checker = ctx.createPattern(c, "repeat");
+}
+function resize() {
+  const r = $("main").getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  makeChecker();
+  render();
+}
+function render() {
+  const r = $("main").getBoundingClientRect();
+  ctx.clearRect(0, 0, r.width, r.height);
+  if (!data) return;
+  const w = iw * zoom, h = ih * zoom;
+  ctx.fillStyle = checker;
+  ctx.fillRect(ox, oy, w, h);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(buf, ox, oy, w, h);
+
+  const g = grid();
+  // dim unused cells (frames beyond an anim's count)
+  if (g && cur.anims && $("showFrames").checked) {
+    ctx.fillStyle = "rgba(10,8,16,0.55)";
+    for (let cyr = 0; cyr < g.rows; cyr++) {
+      const info = cellInfo(0, cyr);
+      const used = info ? info.anim.frames : g.cols;
+      for (let cx = used; cx < g.cols; cx++)
+        ctx.fillRect(ox + cx * g.fw * zoom, oy + cyr * g.fh * zoom, g.fw * zoom, g.fh * zoom);
+    }
+  }
+  // pixel grid
+  if ($("showGrid").checked && zoom >= 6) {
+    ctx.strokeStyle = "rgba(120,110,150,0.15)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const x0 = Math.max(0, Math.floor(-ox / zoom)), x1 = Math.min(iw, Math.ceil((r.width - ox) / zoom));
+    const y0 = Math.max(0, Math.floor(-oy / zoom)), y1 = Math.min(ih, Math.ceil((r.height - oy) / zoom));
+    for (let x = x0; x <= x1; x++) { ctx.moveTo(ox + x * zoom + 0.5, oy + y0 * zoom); ctx.lineTo(ox + x * zoom + 0.5, oy + y1 * zoom); }
+    for (let y = y0; y <= y1; y++) { ctx.moveTo(ox + x0 * zoom, oy + y * zoom + 0.5); ctx.lineTo(ox + x1 * zoom, oy + y * zoom + 0.5); }
+    ctx.stroke();
+  }
+  // frame grid
+  if (g && $("showFrames").checked) {
+    ctx.strokeStyle = "rgba(232,160,60,0.4)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= g.cols; x++) { ctx.moveTo(ox + x * g.fw * zoom + 0.5, oy); ctx.lineTo(ox + x * g.fw * zoom + 0.5, oy + h); }
+    for (let y = 0; y <= g.rows; y++) { ctx.moveTo(ox, oy + y * g.fh * zoom + 0.5); ctx.lineTo(ox + w, oy + y * g.fh * zoom + 0.5); }
+    ctx.stroke();
+  }
+  // anchors
+  if ($("showAnchors").checked && cur.ax !== undefined) {
+    ctx.strokeStyle = "rgba(106,216,255,0.8)";
+    ctx.lineWidth = 1;
+    const cross = (px, py) => {
+      const sx = ox + (px + 0.5) * zoom, sy = oy + (py + 0.5) * zoom;
+      ctx.beginPath();
+      ctx.moveTo(sx - 5, sy); ctx.lineTo(sx + 5, sy);
+      ctx.moveTo(sx, sy - 5); ctx.lineTo(sx, sy + 5);
+      ctx.stroke();
+    };
+    if (g && cur.kind === "sheet") {
+      for (let cyr = 0; cyr < g.rows; cyr++)
+        for (let cx = 0; cx < g.cols; cx++)
+          cross(cx * g.fw + cur.ax, cyr * g.fh + cur.ay);
+    } else cross(cur.ax, cur.ay);
+  }
+  // drag preview for line/rect
+  if (stroke && (tool === "line" || tool === "rect") && mouse.imgx >= 0) {
+    ctx.fillStyle = `rgba(${color[0]},${color[1]},${color[2]},${Math.max(0.35, color[3] / 255)})`;
+    const plot = (x, y) => ctx.fillRect(ox + x * zoom, oy + y * zoom, zoom, zoom);
+    previewShape(plot);
+  }
+  // hover pixel
+  if (mouse.imgx >= 0 && mouse.imgx < iw && mouse.imgy >= 0 && mouse.imgy < ih) {
+    ctx.strokeStyle = "rgba(255,255,255,0.7)";
+    ctx.strokeRect(ox + mouse.imgx * zoom + 0.5, oy + mouse.imgy * zoom + 0.5, zoom - 1, zoom - 1);
+  }
+}
+function previewShape(plot) {
+  const x0 = stroke.startx, y0 = stroke.starty, x1 = mouse.imgx, y1 = mouse.imgy;
+  if (tool === "line") linePixels(x0, y0, x1, y1, plot);
+  else {
+    const ax = Math.min(x0, x1), bx = Math.max(x0, x1), ay = Math.min(y0, y1), by = Math.max(y0, y1);
+    if (mouse.shift) { for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) plot(x, y); }
+    else {
+      for (let x = ax; x <= bx; x++) { plot(x, ay); plot(x, by); }
+      for (let y = ay; y <= by; y++) { plot(ax, y); plot(bx, y); }
+    }
+  }
+}
+
+// ---------------- input ----------------
+function updMouse(e) {
+  const r = $("main").getBoundingClientRect();
+  mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top;
+  mouse.imgx = Math.floor((mouse.x - ox) / zoom);
+  mouse.imgy = Math.floor((mouse.y - oy) / zoom);
+  mouse.shift = e.shiftKey;
+}
+function inImg() { return mouse.imgx >= 0 && mouse.imgy >= 0 && mouse.imgx < iw && mouse.imgy < ih; }
+
+cv.addEventListener("pointerdown", e => {
+  updMouse(e);
+  cv.setPointerCapture(e.pointerId);
+  if (e.button === 1 || spaceHeld) {
+    mouse.panning = true; mouse.sx = e.clientX - ox; mouse.sy = e.clientY - oy;
+    return;
+  }
+  if (!data || !inImg()) return;
+  if (e.button === 2 || e.altKey || tool === "picker") { setColor(getPx(mouse.imgx, mouse.imgy)); return; }
+  if (e.button !== 0) return;
+  mouse.down = true;
+  strokeStart();
+  if (tool === "pencil") { setPx(mouse.imgx, mouse.imgy, color); flushBuf(); }
+  else if (tool === "eraser") { setPx(mouse.imgx, mouse.imgy, [0, 0, 0, 0]); flushBuf(); }
+  else if (tool === "fill") { floodFill(mouse.imgx, mouse.imgy, color); flushBuf(); strokeEnd(); mouse.down = false; buildPalette(); }
+  else if (tool === "replace") { replaceColor(mouse.imgx, mouse.imgy, color); flushBuf(); strokeEnd(); mouse.down = false; buildPalette(); }
+  mouse.lastx = mouse.imgx; mouse.lasty = mouse.imgy;
+  render();
+});
+cv.addEventListener("pointermove", e => {
+  updMouse(e);
+  if (mouse.panning) {
+    ox = e.clientX - mouse.sx; oy = e.clientY - mouse.sy;
+    render(); updateStatus(); return;
+  }
+  if (mouse.down && (tool === "pencil" || tool === "eraser")) {
+    const c = tool === "eraser" ? [0, 0, 0, 0] : color;
+    linePixels(mouse.lastx, mouse.lasty, mouse.imgx, mouse.imgy, (x, y) => setPx(x, y, c));
+    mouse.lastx = mouse.imgx; mouse.lasty = mouse.imgy;
+    flushBuf();
+  }
+  render(); updateStatus();
+});
+cv.addEventListener("pointerup", e => {
+  updMouse(e);
+  if (mouse.panning) { mouse.panning = false; return; }
+  if (!mouse.down) return;
+  mouse.down = false;
+  if (tool === "line" || tool === "rect") {
+    previewShape((x, y) => setPx(x, y, color));
+    flushBuf();
+  }
+  strokeEnd(); render(); buildPalette();
+});
+cv.addEventListener("dblclick", e => {
+  updMouse(e);
+  const g = grid();
+  if (!g || !inImg()) return;
+  const cx = Math.floor(mouse.imgx / g.fw), cyr = Math.floor(mouse.imgy / g.fh);
+  const r = $("main").getBoundingClientRect();
+  zoom = Math.max(1, Math.floor(Math.min((r.width - 80) / g.fw, (r.height - 80) / g.fh)));
+  ox = Math.floor((r.width - g.fw * zoom) / 2) - cx * g.fw * zoom;
+  oy = Math.floor((r.height - g.fh * zoom) / 2) - cyr * g.fh * zoom;
+  render();
+});
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  updMouse(e);
+  const steps = [0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32];
+  let i = steps.findIndex(s => s >= zoom - 0.001);
+  if (i < 0) i = steps.length - 1;
+  i = Math.max(0, Math.min(steps.length - 1, i + (e.deltaY < 0 ? 1 : -1)));
+  const nz = steps[i];
+  // keep the pixel under the cursor stationary
+  ox = mouse.x - (mouse.x - ox) * nz / zoom;
+  oy = mouse.y - (mouse.y - oy) * nz / zoom;
+  zoom = nz;
+  render(); updateStatus();
+}, { passive: false });
+
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" && e.target.type === "text") return;
+  if (e.code === "Space") { spaceHeld = true; cv.style.cursor = "grab"; e.preventDefault(); }
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey) {
+    if (k === "z") { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); }
+    else if (k === "y") { e.preventDefault(); doRedo(); }
+    else if (k === "s") { e.preventDefault(); saveSprite(); }
+    return;
+  }
+  const tools = { p: "pencil", e: "eraser", f: "fill", l: "line", r: "rect", i: "picker", x: "replace" };
+  if (tools[k]) setTool(tools[k]);
+  else if (k === "g") $("showGrid").click();
+  else if (k === "0") fitView();
+});
+document.addEventListener("keyup", e => {
+  if (e.code === "Space") { spaceHeld = false; cv.style.cursor = "crosshair"; }
+});
+
+// ---------------- toolbar wiring ----------------
+function setTool(t) {
+  tool = t;
+  document.querySelectorAll(".tool").forEach(b => b.classList.toggle("active", b.dataset.tool === t));
+}
+document.querySelectorAll(".tool").forEach(b => b.onclick = () => setTool(b.dataset.tool));
+$("hex").addEventListener("change", () => {
+  const c = parseHex($("hex").value);
+  if (c) setColor([c[0], c[1], c[2], +$("alpha").value]);
+});
+$("alpha").addEventListener("input", () => setColor([color[0], color[1], color[2], +$("alpha").value]));
+$("colorswatch").onclick = () => { $("native").value = colHex(color); $("native").click(); };
+$("native").addEventListener("input", () => {
+  const c = parseHex($("native").value);
+  if (c) setColor([c[0], c[1], c[2], +$("alpha").value]);
+});
+$("undo").onclick = doUndo;
+$("redo").onclick = doRedo;
+$("fit").onclick = fitView;
+$("showGrid").onchange = $("showFrames").onchange = $("showAnchors").onchange = render;
+$("search").addEventListener("input", buildList);
+$("animsel").onchange = () => { prevT0 = performance.now(); syncAnimUI(); };
+$("dir").oninput = syncAnimUI;
+$("pzoom").oninput = syncAnimUI;
+$("frame").oninput = () => { playing = false; $("play").textContent = "▶"; };
+$("play").onclick = () => { playing = !playing; prevT0 = performance.now(); $("play").textContent = playing ? "⏸" : "▶"; };
+$("gotoframe").onclick = () => {
+  const a = curAnim(); if (!a) return;
+  const g = grid(), r = $("main").getBoundingClientRect();
+  const cx = +$("frame").value, cyr = a.row + (cur.dirs > 1 ? +$("dir").value : 0);
+  zoom = Math.max(1, Math.floor(Math.min((r.width - 80) / g.fw, (r.height - 80) / g.fh)));
+  ox = Math.floor((r.width - g.fw * zoom) / 2) - cx * g.fw * zoom;
+  oy = Math.floor((r.height - g.fh * zoom) / 2) - cyr * g.fh * zoom;
+  render();
+};
+
+async function saveSprite() {
+  if (!cur) return;
+  flushBuf();
+  const blob = await new Promise(res => buf.toBlob(res, "image/png"));
+  const r = await fetch(`/sprite/${cur.name}.png`, { method: "PUT", body: blob });
+  const j = await r.json();
+  if (j.ok) {
+    overrides.add(cur.name); markDirty(false); buildList(); buildInfo();
+    toast(`saved ${cur.name} — restart the game to see it`, "ok");
+  } else toast("save failed: " + JSON.stringify(j), "err");
+}
+$("save").onclick = saveSprite;
+$("revert").onclick = async () => {
+  if (!cur) return;
+  if (!confirm(`Delete the override for ${cur.name} and reload the generated sprite?`)) return;
+  await fetch(`/sprite/${cur.name}.png`, { method: "DELETE" });
+  overrides.delete(cur.name);
+  dirtyFlag = false;
+  await loadSprite(cur, true);
+  toast(`reverted ${cur.name} to generated`, "ok");
+};
+$("download").onclick = () => {
+  if (!cur) return;
+  flushBuf();
+  const a = document.createElement("a");
+  a.download = cur.name + ".png";
+  a.href = buf.toDataURL("image/png");
+  a.click();
+};
+$("upload").onclick = () => $("file").click();
+$("file").addEventListener("change", async () => {
+  const f = $("file").files[0];
+  $("file").value = "";
+  if (!f || !cur) return;
+  const url = URL.createObjectURL(f);
+  const img = new Image();
+  await new Promise((res, rej) => { img.onload = res; img.onerror = rej; img.src = url; });
+  URL.revokeObjectURL(url);
+  if (img.naturalWidth !== iw || img.naturalHeight !== ih) {
+    toast(`size mismatch: got ${img.naturalWidth}×${img.naturalHeight}, need ${iw}×${ih}`, "err");
+    return;
+  }
+  strokeStart();
+  const t = document.createElement("canvas");
+  t.width = iw; t.height = ih;
+  const tc = t.getContext("2d");
+  tc.drawImage(img, 0, 0);
+  const nd = tc.getImageData(0, 0, iw, ih).data;
+  data.set(nd);
+  stroke.minx = 0; stroke.miny = 0; stroke.maxx = iw - 1; stroke.maxy = ih - 1;
+  strokeEnd();
+  flushBuf(); render(); buildPalette();
+  toast("imported — remember to save", "ok");
+});
+$("reexport").onclick = async () => {
+  if (dirtyFlag && !confirm("Unsaved changes will survive, but the view reloads. Continue?")) return;
+  toast("re-exporting (runs the game once)…");
+  const r = await fetch("/api/export", { method: "POST" });
+  const j = await r.json();
+  toast(j.output.trim().split("\n").slice(-3).join("\n"), j.ok ? "ok" : "err");
+  const name = cur && cur.name;
+  await loadManifest();
+  if (name) {
+    const e = manifest.find(x => x.name === name);
+    if (e && !dirtyFlag) loadSprite(e);
+  }
+};
+
+// ---------------- status ----------------
+function updateStatus() {
+  $("st_name").textContent = cur ? cur.name : "no sprite";
+  $("st_pos").textContent = inImg() ? `${mouse.imgx},${mouse.imgy}` : "";
+  let cell = "";
+  const g = grid();
+  if (g && inImg()) {
+    const cx = Math.floor(mouse.imgx / g.fw), cyr = Math.floor(mouse.imgy / g.fh);
+    const info = cellInfo(cx, cyr);
+    if (info) cell = `${info.anim.id} · ${cur.dirs > 1 ? "dir " + DIR_NAMES[info.dir] + " · " : ""}frame ${cx}${info.used ? "" : " (unused)"}`;
+    else cell = `cell ${cx},${cyr}`;
+  }
+  $("st_cell").textContent = cell;
+  $("st_zoom").textContent = `zoom ${zoom}×`;
+  $("st_state").innerHTML = dirtyFlag ? `<span class="dirty">● unsaved</span>` : "";
+}
+
+// ---------------- boot ----------------
+function loop(now) {
+  drawPreview(now);
+  requestAnimationFrame(loop);
+}
+window.addEventListener("resize", resize);
+cv.addEventListener("contextmenu", e => e.preventDefault());
+window.addEventListener("beforeunload", e => { if (dirtyFlag) { e.preventDefault(); e.returnValue = ""; } });
+setTool("pencil");
+setColor([255, 255, 255, 255]);
+resize();
+loadManifest().then(() => { if (manifest.length) loadSprite(manifest[0]); });
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

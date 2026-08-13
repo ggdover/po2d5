@@ -10,6 +10,11 @@
 //   --warp N      simulate N seconds instantly before rendering
 //   --sheets      spritesheet inspector
 //   --shot PATH   save a screenshot to PATH after a couple of frames and exit
+//   --export-sprites  write all baked sprites as PNGs + manifest to
+//                     assets/sprites/generated/ (for tools/sprite-editor), exit
+//
+// Any assets/sprites/<name>.png (saved by tools/sprite-editor) overrides the
+// baked sprite of the same name at boot.
 // ---------------------------------------------------------------------------
 
 mod canvas;
@@ -17,6 +22,7 @@ mod entities;
 mod game;
 mod sfx;
 mod skills;
+mod sprite_assets;
 mod sprites;
 mod state;
 mod util;
@@ -57,7 +63,12 @@ async fn main() {
     let shot: Option<String> = arg_val("--shot");
 
     let gem_colors: Vec<&'static str> = ALL_GEMS.iter().map(|&id| gem_def(id).color).collect();
-    let sheets = sprites::build_sprites(&gem_colors);
+    let mut sheets = sprites::build_sprites(&gem_colors);
+    if has("--export-sprites") {
+        sprite_assets::export_sprites(&mut sheets);
+        return;
+    }
+    sprite_assets::apply_overrides(&mut sheets);
     let sfx = sfx::Sfx::build().await;
     let assets = build_assets(sheets, sfx);
 

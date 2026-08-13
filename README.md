@@ -59,6 +59,25 @@ Zombies, skeleton warriors, skeleton archers, cultist casters and gas bloaters
 out of the dark over time. Rare monsters have names, auras, far more life —
 and guaranteed gem drops.
 
+## Sprite editor
+
+Every sprite and spritesheet in the game can be repainted in the browser-based
+pixel-art editor (no dependencies beyond python3):
+
+```
+cargo run -- --export-sprites          # bake all sprites to assets/sprites/generated/ + manifest.json
+python3 tools/sprite-editor/serve.py   # then open http://127.0.0.1:8123/
+```
+
+The editor lists every game object — actor sheets (all animations × 8
+directions), effects, projectiles, gems, tiles, props, decals, icons — with
+frame-grid overlay, anchor markers, animation preview, palette, flood
+fill / color replace, undo/redo, and PNG import/export. Saving writes an
+override to `assets/sprites/<name>.png`, which the game loads instead of the
+procedurally baked version on the next start. "Revert" deletes the override.
+Overrides must keep the original sheet dimensions (mismatches are skipped with
+a warning at boot).
+
 ## Debug flags
 
 Rust build (CLI flags):
@@ -69,6 +88,7 @@ Rust build (CLI flags):
 - `--sheets` — spritesheet inspector
 - `--shot PATH` — save a screenshot after a few frames and exit (headless QA)
 - `--lightmap` — present the raw light map instead of the composited scene
+- `--export-sprites` — write all baked sprites + manifest for the sprite editor, then exit
 
 JS build (URL query): `?auto`, `?demo`, `?demo&warp=30`, `?sheets` — same
 meanings as above.
