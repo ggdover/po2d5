@@ -189,6 +189,7 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
   const cx = ax + fx * (p.lean || 0);
   const towards = fy > 0.15;
   const nearSide = ry >= 0 ? 1 : -1;
+  const hx = Math.round(cx + fx * 1.5), hy = Math.round(shY - 4 + hunch * 0.5);   // head centre
 
   // -- arm solver ------------------------------------------------------------
   function handPos(h, s) {
@@ -244,10 +245,10 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
   function drawSword() {
     const ca = Math.cos(wang), sa = Math.sin(wang);
     const tx = hiltX + ca * len, ty = hiltY + sa * len;
-    pline(g, hiltX, hiltY, tx, ty, pal.steel || '#c8d2dd', 1);
-    P(g, Math.round(lerp(hiltX, tx, 0.85)), Math.round(lerp(hiltY, ty, 0.85)), '#f0f6ff');
     const trim = pal.trim || '#8a6a3a';
-    const gx = hiltX + ca, gy = hiltY + sa;                       // crossguard sits above the fists
+    const gx = hiltX + ca, gy = hiltY + sa;      // crossguard, above the fists on the grip
+    pline(g, gx, gy, tx, ty, pal.steel || '#c8d2dd', 1);   // blade starts here, so the grip stays visible
+    P(g, Math.round(lerp(hiltX, tx, 0.85)), Math.round(lerp(hiltY, ty, 0.85)), '#f0f6ff');
     P(g, Math.round(gx - sa), Math.round(gy + ca), trim);
     P(g, Math.round(gx + sa), Math.round(gy - ca), trim);
     const grip = bl.two ? 2.6 : 1.4;                              // room for a second fist
@@ -261,20 +262,35 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
       g.globalAlpha = 1;
     }
   }
-  // held on the far side of the body: lay it down before the body occludes it
+  // -- scarf tail: streams opposite the facing, in depth as well as across --
+  function drawScarfTail() {
+    if (!pal.scarf) return;
+    for (let i = 0; i < 3; i++) {
+      const back = 2.5 + i * 2;
+      const wob = Math.sin((p.scarf || 0) + i * 1.3) * (p.stream ? 0.5 : 1);
+      P(g, Math.round(hx - fx * back),
+         Math.round(hy + 2 - fy * back * 0.5 + i * (p.stream ? 0.1 : 0.6) + wob),
+         i === 2 ? shadeColor(pal.scarf, 0.7) : pal.scarf, 2, 1);
+    }
+  }
+
+  // Facing away puts the blade — and the arms reaching for it — on the far side
+  // of the body, so they go down before the torso and get occluded by it. Same
+  // for a scarf streaming away from the camera.
   const swordBehind = bl && behind;
-  if (swordBehind) drawSword();
+  if (swordBehind) { drawSword(); drawArm(-nearSide); drawArm(nearSide); }
+  if (towards) drawScarfTail();
 
   // -- legs (hidden under a robe) --
   if (!def.robe) {
     const order = [-nearSide, nearSide];
     for (let k = 0; k < 2; k++) {
       const s = order[k], i = s < 0 ? 0 : 1;
-      const hx = ax + rx * 1.5 * s, hy = hipY + ry * 1.5 * s;
+      const hipx = ax + rx * 1.5 * s, hipy = hipY + ry * 1.5 * s;
       const ffwd = p.feet[i][0], lift = p.feet[i][1] || 0;
       const fpx = ax + rx * 2.2 * s + fx * ffwd;
       const fpy = ay + ry * 2.2 * s + fy * ffwd - lift;
-      pline(g, hx, hy, fpx, fpy - 1, pal.pants, 2);
+      pline(g, hipx, hipy, fpx, fpy - 1, pal.pants, 2);
       P(g, fpx - 1, fpy - 1, pal.boots, 2, 2);
     }
   }
@@ -301,10 +317,9 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
   P(g, Math.round(cx - 2), Math.round(shY), shadeColor(pal.cloth, 1.35), 2, 1);
 
   // -- arms --
-  drawArm(-nearSide);
+  if (!swordBehind) drawArm(-nearSide);
 
   // -- head --
-  const hx = Math.round(cx + fx * 1.5), hy = Math.round(shY - 4 + hunch * 0.5);
   fillCircle(g, hx, hy, 3, pal.hood);
   // hood shading on the right/back
   P(g, hx + 2, hy - 1, pal.hoodD, 1, 3);
@@ -317,16 +332,12 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
     P(g, Math.round(hx + fx * 1.2 - rx * 1), hy, pal.eyes);
   }
 
-  // -- scarf (accent, trails opposite facing) --
-  if (pal.scarf) {
-    for (let i = 0; i < 3; i++) {
-      const wob = Math.sin((p.scarf || 0) + i * 1.3) * (p.stream ? 0.5 : 1);
-      P(g, Math.round(hx - fx * (2.5 + i * 2)), Math.round(hy + 2 + i * (p.stream ? 0.1 : 0.6) + wob),
-        i === 2 ? shadeColor(pal.scarf, 0.7) : pal.scarf, 2, 1);
-    }
-  }
+  // -- scarf: knot at the collar always shows, the tail only when it is nearer
+  // the camera than the body (facing away it drapes down the back)
+  if (pal.scarf) P(g, Math.round(cx - 1), Math.round(shY), pal.scarf, 2, 1);
+  if (!towards) drawScarfTail();
 
-  drawArm(nearSide);
+  if (!swordBehind) drawArm(nearSide);
 
   // -- weapon --
   if (bl) {
