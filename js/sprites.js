@@ -90,12 +90,22 @@ const ANIM_SETS = {
 
 function actorPose(def, anim, t, f, nf) {
   const p = { feet: [[0, 0], [0, 0]], hands: [{ fwd: 0, side: 1, up: 3.5 }, { fwd: 0, side: 1, up: 3.5 }],
-              bob: 0, crouch: 0, lean: 0, weaponAng: null, smear: 0, glow: 0, yOff: 0,
+              bob: 0, crouch: 0, lean: 0, blade: null, smear: 0, glow: 0, yOff: 0,
               scarf: t * TAU, stream: 0 };
-  const restAng = 2.5; // sword held low behind when not attacking
+  const sword = def.weapon === 'sword';
+  // Blade poses are expressed against the guard stance that drawActorFrame builds:
+  // the sword carried upright in front of the chest, tip high and tilted forward.
+  //   sw   rotation off the guard angle (+ swings forward and down)
+  //   fwd  how far ahead of the chest the hilt sits
+  //   side offset toward the sword-hand side
+  //   rise how high the hilt is carried
+  function blade(sw, fwd, side, rise) { return { sw: sw, fwd: fwd, side: side, rise: rise }; }
+  function bothHands(h) { p.hands = [h, h]; }   // whichever hand is free takes this pose
+
   if (anim === 'idle') {
-    p.bob = Math.round(Math.sin(t * TAU) * 0.9);
-    if (def.weapon === 'sword') p.weaponAng = restAng;
+    const br = Math.sin(t * TAU);
+    p.bob = Math.round(br * 0.9);
+    if (sword) { p.blade = blade(br * 0.06, 3.2, 2.0, br * 0.4); bothHands({ fwd: 0.6, side: 1.2, up: 3.5 }); }
     if (def.armsForward) p.hands = [{ fwd: 3, side: 0.5, up: 5.5 }, { fwd: 3.5, side: 0.5, up: 5 }];
   } else if (anim === 'run') {
     const ph = t * TAU, spd = def.hunch ? 0.8 : 1;
@@ -108,12 +118,20 @@ function actorPose(def, anim, t, f, nf) {
     } else {
       p.hands = [{ fwd: Math.sin(ph + Math.PI) * 2.4, side: 1, up: 4 }, { fwd: Math.sin(ph) * 2.4, side: 1, up: 4 }];
     }
-    if (def.weapon === 'sword') p.weaponAng = restAng;
+    // blade stays up in front, riding the stride
+    if (sword) { p.blade = blade(Math.sin(ph) * 0.1, 3.0, 2.1, 0.3 - Math.abs(Math.sin(ph)) * 0.6);
+                 bothHands({ fwd: Math.sin(ph + Math.PI) * 2.4, side: 1, up: 4 }); }
   } else if (anim === 'melee' || anim === 'attack') {
-    if (def.weapon === 'sword') {
-      const ang = [-2.4, -2.9, 0.5, 1.3, 1.0], lean = [-1, -1.5, 2.5, 1.5, 0.5], smr = [0, 0, 1, 0.4, 0];
-      p.weaponAng = ang[f]; p.lean = lean[f]; p.smear = smr[f];
-      p.hands[0] = { fwd: 1, side: -1, up: 4 };
+    if (sword) {
+      // guard -> cock back over the shoulder -> chop down through the front -> settle back to guard
+      const sw = [-0.55, -1.05, 1.95, 2.75, 0.5];
+      const fwd = [1.2, 0.6, 4.2, 4.0, 3.2];
+      const sid = [2.4, 2.8, 1.2, 0.4, 1.8];
+      const rise = [1.6, 2.6, 0.8, 0.5, 0.4];
+      const lean = [-1, -1.5, 2.5, 1.5, 0.5], smr = [0, 0, 1, 0.4, 0];
+      p.blade = blade(sw[f], fwd[f], sid[f], rise[f]);
+      p.lean = lean[f]; p.smear = smr[f];
+      bothHands({ fwd: [0, -0.5, 2.5, 2, 1][f], side: -1, up: 4 });
     } else if (def.weapon === 'bow') {
       p.hands[0] = { fwd: 4, side: 0, up: 5 };                    // bow arm
       const pull = [1, 0.5, 0, 3.5, 3][f];                        // draw then release
@@ -130,19 +148,32 @@ function actorPose(def, anim, t, f, nf) {
     p.glow = gl;
     p.hands = [{ fwd: fw - 0.5, side: 0.3, up: 6 }, { fwd: fw, side: 0.3, up: 6.5 }];
     p.lean = f >= 3 ? 1.5 : -0.5;
-    if (def.weapon === 'sword') p.weaponAng = restAng;
+    // sword arm keeps the guard, the free hand channels the spell
+    if (sword) {
+      const sw = [-0.12, -0.22, -0.3, -0.1, 0][f];
+      p.blade = blade(sw, [2.8, 2.6, 2.4, 3.4, 3.2][f], [2.1, 2.3, 2.5, 2.0, 2.0][f], [0.4, 0.9, 1.2, 0.2, 0][f]);
+      bothHands({ fwd: fw, side: 0.3, up: 6.5 });
+    }
   } else if (anim === 'slam') {
     const yOff = [-2, -5, -4, 0, 0, 0], cr = [0, 0, 0, 3, 2, 1];
-    const ang = [-2.6, -3.0, -2.0, 0.9, 1.0, 0.8], smr = [0, 0, 0, 1, 0.4, 0];
-    p.yOff = yOff[f]; p.crouch = cr[f]; p.weaponAng = ang[f]; p.smear = smr[f];
+    const smr = [0, 0, 0, 1, 0.4, 0];
+    p.yOff = yOff[f]; p.crouch = cr[f]; p.smear = smr[f];
+    // guard -> raise overhead -> drive the tip into the ground in front
+    if (sword) {
+      const sw = [-0.4, -0.7, -0.85, 2.1, 2.5, 0.6];
+      p.blade = blade(sw[f], [1.2, 0.6, 0.3, 3.6, 3.2, 3.0][f],
+                      [2.2, 2.6, 2.8, 1.2, 0.8, 2.0][f], [2.5, 4, 5, 1, 0.5, 0.5][f]);
+    }
     p.hands[0] = { fwd: 1.5, side: -0.5, up: f >= 3 ? 2 : 6 };
+    p.hands[1] = p.hands[0];
     p.lean = f >= 3 ? 2 : 0;
   } else if (anim === 'dash') {
     p.lean = 4; p.stream = 1;
     p.feet = [[-3, 1], [-2, 0.5]];
     p.hands = [{ fwd: -2, side: 1, up: 5 }, { fwd: -2.5, side: 1, up: 5 }];
     p.bob = -1;
-    if (def.weapon === 'sword') p.weaponAng = 2.8;
+    // blade tucked back along the body, still upright
+    if (sword) p.blade = blade([-0.45, -0.55, -0.4][f], [0.8, 0.5, 1.0][f], 2.6, [1, 1.3, 0.9][f]);
   }
   return p;
 }
@@ -158,7 +189,73 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
   const cx = ax + fx * (p.lean || 0);
   const towards = fy > 0.15;
   const nearSide = ry >= 0 ? 1 : -1;
-  const baseAng = Math.atan2(fy, fx);
+
+  // -- arm solver ------------------------------------------------------------
+  function handPos(h, s) {
+    const sx = cx + rx * 3 * s, sy = shY + 1 + ry * 3 * s;
+    if (h.abs) return [h.abs[0], h.abs[1], sx, sy];
+    return [sx + fx * h.fwd + rx * (h.side || 0) * s,
+            sy + fy * h.fwd + ry * (h.side || 0) * s + (7 - (h.up === undefined ? 3.5 : h.up)),
+            sx, sy];
+  }
+  const hands = [p.hands[0], p.hands[1]];
+  function drawArm(s) {
+    const h = hands[s < 0 ? 0 : 1];
+    const hp = handPos(h, s);
+    pline(g, hp[2], hp[3], hp[0], hp[1], pal.sleeve || pal.cloth, 1);
+    P(g, hp[0], hp[1], pal.skin);
+    return hp;
+  }
+
+  // -- sword: carried in the camera-side hand so the blade is never buried ----
+  // The guard is an absolute screen angle (tip up, tilted toward the facing);
+  // every animation is a rotation off it, so the pose reads the same in all 8 dirs.
+  const bl = def.weapon === 'sword' ? p.blade : null;
+  const len = def.wlen || 8;
+  let wang = 0, hiltX = 0, hiltY = 0, swingSign = 1;
+  if (bl) {
+    const swordSide = nearSide;
+    const guardAng = -Math.PI / 2 + 0.42 * fx;
+    const swingDir = fx > 0.02 ? 1 : (fx < -0.02 ? -1 : (fy > 0 ? 1 : -1));
+    wang = guardAng + bl.sw * swingDir;
+    swingSign = bl.sw * swingDir >= 0 ? 1 : -1;   // which way the trail lags
+    hiltX = cx + fx * bl.fwd + rx * bl.side * swordSide;
+    hiltY = shY + 3 - bl.rise + fy * bl.fwd * 0.5;
+    // A carried blade has to miss the head: one drawn across the face reads as
+    // broken rather than 'at the ready'. Slide the hilt out until the blade
+    // clears, keeping it on the sword-hand side (ahead of the face facing E/W).
+    if (Math.abs(bl.sw) < 0.7) {
+      const headX = cx + fx * 1.5, headY = shY - 4 + hunch * 0.5;
+      const along = clamp((hiltY - headY) / Math.max(0.2, -Math.sin(wang)), 0, len);
+      const gap = hiltX + Math.cos(wang) * along - headX;   // blade offset at head height
+      let sgn = rx * swordSide;
+      if (Math.abs(sgn) < 0.3) sgn = fx;                    // E/W: no sideways cue, carry it in front
+      const want = (sgn >= 0 ? 1 : -1) * 4;
+      if (want > 0 ? gap < want : gap > want) hiltX += want - gap;
+    }
+    hands[swordSide > 0 ? 1 : 0] = { abs: [hiltX, hiltY] };
+  }
+  function drawSword() {
+    const ca = Math.cos(wang), sa = Math.sin(wang);
+    const tx = hiltX + ca * len, ty = hiltY + sa * len;
+    pline(g, hiltX, hiltY, tx, ty, pal.steel || '#c8d2dd', 1);
+    P(g, Math.round(lerp(hiltX, tx, 0.85)), Math.round(lerp(hiltY, ty, 0.85)), '#f0f6ff');
+    const trim = pal.trim || '#8a6a3a';
+    P(g, Math.round(hiltX - sa), Math.round(hiltY + ca), trim);   // crossguard
+    P(g, Math.round(hiltX + sa), Math.round(hiltY - ca), trim);
+    P(g, Math.round(hiltX - ca), Math.round(hiltY - sa), trim);   // pommel
+    if (p.smear) {
+      g.globalAlpha = 0.45 * p.smear;
+      for (let a = 0.11; a <= 1.0; a += 0.11) {
+        P(g, Math.round(hiltX + Math.cos(wang - a * swingSign) * (len - 1)),
+             Math.round(hiltY + Math.sin(wang - a * swingSign) * (len - 1)), pal.smear || '#cfe8ff', 2, 2);
+      }
+      g.globalAlpha = 1;
+    }
+  }
+  // facing away: the blade is held on the far side of the body, so it goes down first
+  const swordBehind = bl && fy < -0.15;
+  if (swordBehind) drawSword();
 
   // -- legs (hidden under a robe) --
   if (!def.robe) {
@@ -196,28 +293,6 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
   P(g, Math.round(cx - 2), Math.round(shY), shadeColor(pal.cloth, 1.35), 2, 1);
 
   // -- arms --
-  function handPos(h, s) {
-    const sx = cx + rx * 3 * s, sy = shY + 1 + ry * 3 * s;
-    if (h.ang !== undefined) {
-      return [sx + Math.cos(h.ang) * (h.ext || 3), sy + Math.sin(h.ang) * (h.ext || 3), sx, sy];
-    }
-    return [sx + fx * h.fwd + rx * (h.side || 0) * s,
-            sy + fy * h.fwd + ry * (h.side || 0) * s + (7 - (h.up === undefined ? 3.5 : h.up)),
-            sx, sy];
-  }
-  const hands = [p.hands[0], p.hands[1]];
-  let wang = null;
-  if (def.weapon === 'sword' && p.weaponAng !== null && p.weaponAng !== undefined) {
-    wang = baseAng + p.weaponAng;
-    hands[1] = { ang: wang, ext: 4 };
-  }
-  function drawArm(s) {
-    const h = hands[s < 0 ? 0 : 1];
-    const hp = handPos(h, s);
-    pline(g, hp[2], hp[3], hp[0], hp[1], pal.sleeve || pal.cloth, 1);
-    P(g, hp[0], hp[1], pal.skin);
-    return hp;
-  }
   drawArm(-nearSide);
 
   // -- head --
@@ -243,27 +318,11 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
     }
   }
 
-  const nearHp = drawArm(nearSide);
+  drawArm(nearSide);
 
   // -- weapon --
-  if (def.weapon === 'sword' && wang !== null) {
-    const hpx = nearSide > 0 ? nearHp : handPos(hands[1], 1);
-    const bx = hpx === nearHp && nearSide < 0 ? handPos(hands[1], 1) : hpx;
-    const wx = bx[0], wy = bx[1];
-    const len = def.wlen || 8;
-    const tx = wx + Math.cos(wang) * len, ty = wy + Math.sin(wang) * len;
-    pline(g, wx, wy, tx, ty, pal.steel || '#c8d2dd', 1);
-    P(g, Math.round(lerp(wx, tx, 0.85)), Math.round(lerp(wy, ty, 0.85)), '#f0f6ff');
-    P(g, Math.round(wx - Math.sin(wang)), Math.round(wy + Math.cos(wang)), pal.trim || '#8a6a3a');
-    P(g, Math.round(wx + Math.sin(wang)), Math.round(wy - Math.cos(wang)), pal.trim || '#8a6a3a');
-    if (p.smear) {
-      g.globalAlpha = 0.45 * p.smear;
-      for (let a = -1.0; a < 0; a += 0.11) {
-        P(g, Math.round(wx + Math.cos(wang + a) * (len - 1)),
-             Math.round(wy + Math.sin(wang + a) * (len - 1)), pal.smear || '#cfe8ff', 2, 2);
-      }
-      g.globalAlpha = 1;
-    }
+  if (bl) {
+    if (!swordBehind) drawSword();
   } else if (def.weapon === 'bow') {
     const bp = handPos(hands[0], -1);
     const bx = bp[0], by = bp[1];
@@ -272,9 +331,10 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
     pline(g, bx, by - 4, bx, by + 4, '#c8c8b8', 1);
   }
 
-  // -- cast glow --
+  // -- cast glow (channelled by whichever hand is not on the hilt) --
   if (p.glow) {
-    const hp2 = handPos(hands[1], 1);
+    const gs = bl ? -nearSide : 1;   // never the hand on the hilt
+    const hp2 = handPos(hands[gs < 0 ? 0 : 1], gs);
     g.globalAlpha = clamp(p.glow * 0.7, 0, 1);
     fillCircle(g, hp2[0] + fx, hp2[1] + fy, 1 + p.glow, pal.glow || '#bfe6ff');
     g.globalAlpha = 1;
