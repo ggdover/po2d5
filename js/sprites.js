@@ -50,7 +50,7 @@ function outlineCanvas(c, col) {
 
 const ACTOR_DEFS = {
   player: {
-    kind: 'player', weapon: 'sword', wlen: 9,
+    kind: 'player', weapon: 'sword', wlen: 10,
     pal: { cloth: '#39405e', clothD: '#252a44', hood: '#2c3050', hoodD: '#1d2038',
            pants: '#2a2438', boots: '#241f2e', skin: '#c19a6b', sleeve: '#333a56',
            belt: '#6b4f2a', trim: '#a07a40', eyes: '#7ff3ff', scarf: '#a83232',
@@ -97,15 +97,17 @@ function actorPose(def, anim, t, f, nf) {
   // the sword carried upright in front of the chest, tip high and tilted forward.
   //   sw   rotation off the guard angle (+ swings forward and down)
   //   fwd  how far ahead of the chest the hilt sits
-  //   side offset toward the sword-hand side
+  //   side offset toward the sword-hand side (0 = on the body's centre line)
   //   rise how high the hilt is carried
-  function blade(sw, fwd, side, rise) { return { sw: sw, fwd: fwd, side: side, rise: rise }; }
+  //   two  both fists on the grip
+  function blade(sw, fwd, side, rise, two) { return { sw: sw, fwd: fwd, side: side, rise: rise, two: two }; }
   function bothHands(h) { p.hands = [h, h]; }   // whichever hand is free takes this pose
 
   if (anim === 'idle') {
     const br = Math.sin(t * TAU);
     p.bob = Math.round(br * 0.9);
-    if (sword) { p.blade = blade(br * 0.06, 3.2, 2.0, br * 0.4); bothHands({ fwd: 0.6, side: 1.2, up: 3.5 }); }
+    // carried two-handed, centred in front of the chest
+    if (sword) p.blade = blade(br * 0.06, 3.2, 0, br * 0.4, true);
     if (def.armsForward) p.hands = [{ fwd: 3, side: 0.5, up: 5.5 }, { fwd: 3.5, side: 0.5, up: 5 }];
   } else if (anim === 'run') {
     const ph = t * TAU, spd = def.hunch ? 0.8 : 1;
@@ -119,19 +121,17 @@ function actorPose(def, anim, t, f, nf) {
       p.hands = [{ fwd: Math.sin(ph + Math.PI) * 2.4, side: 1, up: 4 }, { fwd: Math.sin(ph) * 2.4, side: 1, up: 4 }];
     }
     // blade stays up in front, riding the stride
-    if (sword) { p.blade = blade(Math.sin(ph) * 0.1, 3.0, 2.1, 0.3 - Math.abs(Math.sin(ph)) * 0.6);
-                 bothHands({ fwd: Math.sin(ph + Math.PI) * 2.4, side: 1, up: 4 }); }
+    if (sword) p.blade = blade(Math.sin(ph) * 0.1, 3.0, 0.2, 0.3 - Math.abs(Math.sin(ph)) * 0.6, true);
   } else if (anim === 'melee' || anim === 'attack') {
     if (sword) {
       // guard -> cock back over the shoulder -> chop down through the front -> settle back to guard
       const sw = [-0.55, -1.05, 1.95, 2.75, 0.5];
       const fwd = [1.2, 0.6, 4.2, 4.0, 3.2];
-      const sid = [2.4, 2.8, 1.2, 0.4, 1.8];
+      const sid = [0.8, 1.2, 0.4, 0, 0.2];
       const rise = [1.6, 2.6, 0.8, 0.5, 0.4];
       const lean = [-1, -1.5, 2.5, 1.5, 0.5], smr = [0, 0, 1, 0.4, 0];
-      p.blade = blade(sw[f], fwd[f], sid[f], rise[f]);
+      p.blade = blade(sw[f], fwd[f], sid[f], rise[f], true);
       p.lean = lean[f]; p.smear = smr[f];
-      bothHands({ fwd: [0, -0.5, 2.5, 2, 1][f], side: -1, up: 4 });
     } else if (def.weapon === 'bow') {
       p.hands[0] = { fwd: 4, side: 0, up: 5 };                    // bow arm
       const pull = [1, 0.5, 0, 3.5, 3][f];                        // draw then release
@@ -151,7 +151,7 @@ function actorPose(def, anim, t, f, nf) {
     // sword arm keeps the guard, the free hand channels the spell
     if (sword) {
       const sw = [-0.12, -0.22, -0.3, -0.1, 0][f];
-      p.blade = blade(sw, [2.8, 2.6, 2.4, 3.4, 3.2][f], [2.1, 2.3, 2.5, 2.0, 2.0][f], [0.4, 0.9, 1.2, 0.2, 0][f]);
+      p.blade = blade(sw, [3.0, 2.8, 2.6, 3.6, 3.4][f], [1.0, 1.2, 1.4, 0.8, 0.8][f], [0.4, 0.9, 1.2, 0.2, 0][f]);
       bothHands({ fwd: fw, side: 0.3, up: 6.5 });
     }
   } else if (anim === 'slam') {
@@ -162,7 +162,7 @@ function actorPose(def, anim, t, f, nf) {
     if (sword) {
       const sw = [-0.4, -0.7, -0.85, 2.1, 2.5, 0.6];
       p.blade = blade(sw[f], [1.2, 0.6, 0.3, 3.6, 3.2, 3.0][f],
-                      [2.2, 2.6, 2.8, 1.2, 0.8, 2.0][f], [2.5, 4, 5, 1, 0.5, 0.5][f]);
+                      [0.4, 0.6, 0.8, 0.2, 0, 0.4][f], [2.5, 4, 5, 1, 0.5, 0.5][f], true);
     }
     p.hands[0] = { fwd: 1.5, side: -0.5, up: f >= 3 ? 2 : 6 };
     p.hands[1] = p.hands[0];
@@ -173,7 +173,7 @@ function actorPose(def, anim, t, f, nf) {
     p.hands = [{ fwd: -2, side: 1, up: 5 }, { fwd: -2.5, side: 1, up: 5 }];
     p.bob = -1;
     // blade tucked back along the body, still upright
-    if (sword) p.blade = blade([-0.45, -0.55, -0.4][f], [0.8, 0.5, 1.0][f], 2.6, [1, 1.3, 0.9][f]);
+    if (sword) p.blade = blade([-0.45, -0.55, -0.4][f], [0.8, 0.5, 1.0][f], 0.6, [1, 1.3, 0.9][f], true);
   }
   return p;
 }
@@ -207,33 +207,39 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
     return hp;
   }
 
-  // -- sword: carried in the camera-side hand so the blade is never buried ----
-  // The guard is an absolute screen angle (tip up, tilted toward the facing);
+  // -- sword ------------------------------------------------------------------
+  // The guard is an absolute screen angle (tip up, leaning toward the facing);
   // every animation is a rotation off it, so the pose reads the same in all 8 dirs.
   const bl = def.weapon === 'sword' ? p.blade : null;
   const len = def.wlen || 8;
+  const behind = fy < -0.15;              // facing away, so the blade is on the far side
   let wang = 0, hiltX = 0, hiltY = 0, swingSign = 1;
   if (bl) {
     const swordSide = nearSide;
-    const guardAng = -Math.PI / 2 + 0.42 * fx;
-    const swingDir = fx > 0.02 ? 1 : (fx < -0.02 ? -1 : (fy > 0 ? 1 : -1));
-    wang = guardAng + bl.sw * swingDir;
-    swingSign = bl.sw * swingDir >= 0 ? 1 : -1;   // which way the trail lags
+    // Which way this facing works on screen: the blade leans off vertical toward
+    // the facing and swings the same way. Due N/S there is no screen-forward to
+    // lean into, so use the sword-hand side — dead vertical would run the blade
+    // straight down the face. Lean and swing must share a sign, or the wind-up
+    // compounds with the lean instead of rotating out of it.
+    const leanSgn = Math.abs(fx) > 0.05 ? (fx > 0 ? 1 : -1) : (rx * swordSide >= 0 ? 1 : -1);
+    wang = -Math.PI / 2 + (0.45 + bl.sw) * leanSgn;
+    swingSign = bl.sw * leanSgn >= 0 ? 1 : -1;    // which way the trail lags
     hiltX = cx + fx * bl.fwd + rx * bl.side * swordSide;
     hiltY = shY + 3 - bl.rise + fy * bl.fwd * 0.5;
-    // A carried blade has to miss the head: one drawn across the face reads as
-    // broken rather than 'at the ready'. Slide the hilt out until the blade
-    // clears, keeping it on the sword-hand side (ahead of the face facing E/W).
-    if (Math.abs(bl.sw) < 0.7) {
+    // The lean clears the head on its own in every direction but due S, where the
+    // blade rises dead centre. Nudge only that case, and only sideways-on-screen:
+    // shoving the hilt along the iso perpendicular would park it behind the body.
+    if (!behind && Math.abs(bl.sw) < 0.7 && Math.abs(fx) < 0.3) {
       const headX = cx + fx * 1.5, headY = shY - 4 + hunch * 0.5;
       const along = clamp((hiltY - headY) / Math.max(0.2, -Math.sin(wang)), 0, len);
       const gap = hiltX + Math.cos(wang) * along - headX;   // blade offset at head height
-      let sgn = rx * swordSide;
-      if (Math.abs(sgn) < 0.3) sgn = fx;                    // E/W: no sideways cue, carry it in front
-      const want = (sgn >= 0 ? 1 : -1) * 4;
+      const want = leanSgn * 4;
       if (want > 0 ? gap < want : gap > want) hiltX += want - gap;
     }
     hands[swordSide > 0 ? 1 : 0] = { abs: [hiltX, hiltY] };
+    // both fists stacked on the grip
+    if (bl.two) hands[swordSide > 0 ? 0 : 1] =
+      { abs: [hiltX - Math.cos(wang) * 1.5, hiltY - Math.sin(wang) * 1.5] };
   }
   function drawSword() {
     const ca = Math.cos(wang), sa = Math.sin(wang);
@@ -241,9 +247,11 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
     pline(g, hiltX, hiltY, tx, ty, pal.steel || '#c8d2dd', 1);
     P(g, Math.round(lerp(hiltX, tx, 0.85)), Math.round(lerp(hiltY, ty, 0.85)), '#f0f6ff');
     const trim = pal.trim || '#8a6a3a';
-    P(g, Math.round(hiltX - sa), Math.round(hiltY + ca), trim);   // crossguard
-    P(g, Math.round(hiltX + sa), Math.round(hiltY - ca), trim);
-    P(g, Math.round(hiltX - ca), Math.round(hiltY - sa), trim);   // pommel
+    const gx = hiltX + ca, gy = hiltY + sa;                       // crossguard sits above the fists
+    P(g, Math.round(gx - sa), Math.round(gy + ca), trim);
+    P(g, Math.round(gx + sa), Math.round(gy - ca), trim);
+    const grip = bl.two ? 2.6 : 1.4;                              // room for a second fist
+    P(g, Math.round(hiltX - ca * grip), Math.round(hiltY - sa * grip), trim);   // pommel
     if (p.smear) {
       g.globalAlpha = 0.45 * p.smear;
       for (let a = 0.11; a <= 1.0; a += 0.11) {
@@ -253,8 +261,8 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
       g.globalAlpha = 1;
     }
   }
-  // facing away: the blade is held on the far side of the body, so it goes down first
-  const swordBehind = bl && fy < -0.15;
+  // held on the far side of the body: lay it down before the body occludes it
+  const swordBehind = bl && behind;
   if (swordBehind) drawSword();
 
   // -- legs (hidden under a robe) --
