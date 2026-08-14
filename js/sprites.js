@@ -211,8 +211,9 @@ function actorPose(def, anim, t, f, nf) {
 // ---------------------------------------------------------------------------
 // Weapon silhouettes. Drawn in screen space from a grip point along `ang`, so
 // the same routine serves the animated actor sheets and the item icons.
-//   opts.draw   0..1 bow/crossbow string pull
-//   opts.smear  swing trail strength, opts.smearDir which way it lags
+//   opts.draw     0..1 bow/crossbow string pull
+//   opts.smear    swing trail strength, opts.smearDir which way it lags
+//   opts.headSide screen side an asymmetric head (axe) hangs off, +1 right / -1 left
 // ---------------------------------------------------------------------------
 function drawWeaponShape(g, w, gx, gy, ang, pal, opts) {
   opts = opts || {};
@@ -293,7 +294,11 @@ function drawWeaponShape(g, w, gx, gy, ang, pal, opts) {
     dot(1, 1, trim); dot(1, -1, trim);           // crossguard
     dot(-(opts.two ? 2.6 : 1.4), 0, trim);       // pommel
   } else if (w.class === 'axe') {
-    const side = 1;                              // bearded head hangs off one side
+    // The bearded head is welded to one side of the haft, so which side it hangs
+    // off is a property of the pose, not the weapon: the caller passes the screen
+    // side that faces away from the body (and leads the swing, since the head
+    // sits a quarter turn round the haft in the direction it travels).
+    const side = (opts.headSide || 1) < 0 ? -1 : 1;
     for (let i = 0; i < 4; i++) {
       const wdt = i === 0 || i === 3 ? 2 : 3;
       for (let o = 1; o <= wdt; o++) dot(len - 3 + i, o * side, o === wdt ? edge : steel);
@@ -341,6 +346,11 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
   const cx = ax + fx * (p.lean || 0);
   const towards = fy > 0.15;
   const nearSide = ry >= 0 ? 1 : -1;
+  // Which way the pose reads across the screen: right when facing east, left when
+  // west. Due N/S there is no screen-forward, so fall back to the weapon-hand
+  // side. Everything that must stay on the outward side of the body — the guard
+  // lean, a head-on bow's cant, an axe head — keys off this one sign.
+  const faceSgn = Math.abs(fx) > 0.05 ? (fx > 0 ? 1 : -1) : (rx * nearSide >= 0 ? 1 : -1);
   const hx = Math.round(cx + fx * 1.5), hy = Math.round(shY - 4 + hunch * 0.5);   // head centre
 
   // -- arm solver ------------------------------------------------------------
@@ -382,11 +392,10 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
       const pull = 1.2 + (wp.draw || 0) * (wc === 'bow' ? 4.8 : 3.4);
       hands[wSide > 0 ? 0 : 1] = { abs: [gripX - Math.cos(wang) * pull, gripY - Math.sin(wang) * pull] };
     } else {
-      // Due N/S there is no screen-forward to lean into, so use the weapon-hand
-      // side — dead vertical would run the blade straight down the face. Lean and
-      // swing must share a sign, or the wind-up compounds with the lean instead
-      // of rotating out of it.
-      const leanSgn = Math.abs(fx) > 0.05 ? (fx > 0 ? 1 : -1) : (rx * wSide >= 0 ? 1 : -1);
+      // Lean and swing must share a sign, or the wind-up compounds with the lean
+      // instead of rotating out of it — and the axe head, drawn a quarter turn
+      // round the haft on this same sign, must lead the swing rather than trail it.
+      const leanSgn = faceSgn;
       wang = -Math.PI / 2 + (0.45 + wp.sw) * leanSgn;
       swingSign = wp.sw * leanSgn >= 0 ? 1 : -1;    // which way the trail lags
       // The lean clears the head on its own in every direction but due S, where the
@@ -406,10 +415,11 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
     }
   }
   function drawWeapon() {
-    // skew: which way to cant a head-on bow, same side the body already leans to
-    const skew = Math.abs(fx) > 0.05 ? (fx > 0 ? 1 : -1) : (rx * nearSide >= 0 ? 1 : -1);
+    // skew cants a head-on bow to the side the body already leans to; headSide
+    // keeps an axe's blade on the outward side of the haft rather than always east
     drawWeaponShape(g, W, gripX, gripY, wang, pal,
-                    { draw: wp.draw || 0, two: wp.two, smear: p.smear, smearDir: swingSign, skew: skew });
+                    { draw: wp.draw || 0, two: wp.two, smear: p.smear, smearDir: swingSign,
+                      skew: faceSgn, headSide: faceSgn });
   }
   // -- scarf tail: streams opposite the facing, in depth as well as across --
   function drawScarfTail() {
