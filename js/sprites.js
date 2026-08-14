@@ -231,11 +231,16 @@ function drawWeaponShape(g, w, gx, gy, ang, pal, opts) {
 
   if (w.class === 'bow') {
     // A bow's limbs run along world-up, which is straight up the screen at any
-    // facing — only the string and the arrow follow the aim. Shooting at the
-    // camera that collapses to one vertical line, so cant the limbs over as the
-    // shot turns head-on, the way an archer angles the bow anyway.
+    // facing — only the string and the arrow follow the aim. Left upright the
+    // whole thing reads as one vertical stroke, because at rest the string is a
+    // straight chord and the limbs clear it by a couple of pixels. So cant it,
+    // the way an archer holds a bow anyway: hard over when the shot is head-on
+    // and the silhouette would otherwise collapse outright, and a lazier tilt
+    // the rest of the time that unwinds to nothing as the string comes back —
+    // an archer squares the bow up to loose, and those frames already read.
     const draw = opts.draw || 0, R = len * 0.5, back = 2.2;
-    const cant = 0.55 * (1 - Math.min(1, Math.abs(ca) / 0.5)) * (opts.skew || 1);
+    const headOn = 1 - Math.min(1, Math.abs(ca) / 0.5);
+    const cant = Math.max(0.55 * headOn, 0.42 * (1 - draw)) * (opts.skew || 1);
     const ux = Math.sin(cant), uy = -Math.cos(cant);
     const string = w.steel || '#c8c8b8';
     const tips = [];
