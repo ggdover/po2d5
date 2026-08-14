@@ -87,6 +87,15 @@ const SFX = (function () {
     die: function () { tone('sawtooth', 200, 30, 1.2, 0.38); noise(1.0, 0.3, 800, 45); },
     mdie: function () { noise(0.2, 0.24, 500, 80); tone('sawtooth', 140, 40, 0.2, 0.13); },
     shoot: function () { noise(0.08, 0.15, 1200, 2400, 0, 'highpass'); },
+    bowshot: function () { noise(0.09, 0.22, 2600, 700, 0, 'bandpass'); tone('triangle', 420, 180, 0.1, 0.09); },
+    xbow: function () { noise(0.07, 0.3, 900, 260); tone('square', 620, 140, 0.07, 0.16); },
+    reload: function () {
+      noise(0.05, 0.14, 2200, 900, 0, 'bandpass');
+      tone('square', 180, 300, 0.05, 0.07, 0.18);
+      tone('square', 200, 340, 0.05, 0.07, 0.36);
+      tone('square', 300, 520, 0.06, 0.1, 0.56);
+    },
+    equip: function () { tone('square', 300, 220, 0.07, 0.12); noise(0.12, 0.16, 1800, 500); },
     cast: function () { noise(0.14, 0.12, 900, 2600, 0, 'bandpass'); },
   };
 })();

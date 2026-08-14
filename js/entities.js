@@ -14,9 +14,9 @@ function xpFor(l) { return Math.round(35 * Math.pow(l, 1.35)); }
 function newPlayer() {
   const p = {
     x: MAP_W / 2, y: MAP_H / 2, r: 0.35,
-    hpMax: 110, hp: 110, manaMax: 70, mana: 70,
+    hpBase: 110, hpMax: 110, hp: 110, manaBase: 70, manaMax: 70, mana: 70,
     level: 1, xp: 0,
-    speed: 4.3,
+    speedBase: 4.3, speed: 4.3,
     aim: 0, dir: 2,
     anim: 'idle', animT: 0, animDur: 1,
     lock: 0, cast: null,
@@ -24,7 +24,9 @@ function newPlayer() {
     slots: [{ id: 'strike', lvl: 1 }, null, null, null, null, null, null, null, null],
     gems: { strike: 1 },
     cds: {}, bv: null, trail: [], runT: 0,
+    eq: starterEq(), eqMods: null, ammo: 0, reloadT: 0, pickupCd: 0,
   };
+  recalcEq(p);
   return p;
 }
 
@@ -51,7 +53,8 @@ function grantXp(n) {
   while (p.xp >= xpFor(p.level)) {
     p.xp -= xpFor(p.level);
     p.level++;
-    p.hpMax += 14; p.manaMax += 7;
+    p.hpBase += 14; p.manaBase += 7;
+    recalcEq(p);
     p.hp = p.hpMax; p.mana = p.manaMax;
     SFX.levelup();
     msg('YOU ARE NOW LEVEL ' + p.level, '#ffd24a');
@@ -160,8 +163,16 @@ function killMonster(m) {
 function dropLoot(m) {
   if (m.rare || chance(0.045)) dropGem(m.x + rand(-0.4, 0.4), m.y + rand(-0.4, 0.4));
   if (m.rare && chance(0.5)) dropGem(m.x + rand(-0.7, 0.7), m.y + rand(-0.7, 0.7));
+  if (m.rare || chance(0.055)) dropItem(m.x + rand(-0.5, 0.5), m.y + rand(-0.5, 0.5), rollItem());
   if (chance(m.rare ? 0.9 : 0.13)) G.drops.push({ kind: 'hporb', x: m.x + rand(-0.5, 0.5), y: m.y + rand(-0.5, 0.5), t: 0 });
   if (chance(m.rare ? 0.9 : 0.11)) G.drops.push({ kind: 'mporb', x: m.x + rand(-0.5, 0.5), y: m.y + rand(-0.5, 0.5), t: 0 });
+}
+
+function dropItem(x, y, item) {
+  if (!item) return null;
+  const d = { kind: 'item', item: item, x: x, y: y, t: 0, grace: 0.6 };
+  G.drops.push(d);
+  return d;
 }
 
 function dropGem(x, y) {

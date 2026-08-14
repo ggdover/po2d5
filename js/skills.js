@@ -5,7 +5,14 @@
 // ---------------------------------------------------------------------------
 
 function gemDmg(base, lvl) {
-  return base * (1 + 0.18 * (lvl - 1)) * (1 + 0.07 * (G.player.level - 1));
+  const spell = G.player.eqMods ? G.player.eqMods.spell : 1;
+  return base * (1 + 0.18 * (lvl - 1)) * (1 + 0.07 * (G.player.level - 1)) * spell;
+}
+
+// weapon attacks scale off the weapon, not the spell modifier
+function wpnDmg(w, lvl) {
+  const m = G.player.eqMods ? G.player.eqMods.dmg : 1;
+  return w.dmg * (1 + 0.18 * (lvl - 1)) * (1 + 0.07 * (G.player.level - 1)) * m;
 }
 
 const GEMS = {
@@ -13,9 +20,24 @@ const GEMS = {
     name: 'DEFAULT ATTACK', color: '#c8cdd6', mana: 0, ct: 0.34, cd: 0.05,
     anim: 'melee', hitFrac: 0.5, noDrop: true,
     desc: 'A RELIABLE SWING OF STEEL',
+    // the equipped weapon decides what this actually does
     fire: function (p, c) {
-      SFX.swing();
-      meleeCone(p, c, 1.7, 1.25, gemDmg(13, c.lvl), { knock: 1.2 });
+      const w = weaponOf(p);
+      if (w.proj) {
+        SFX[w.class === 'crossbow' ? 'xbow' : 'bowshot']();
+        const a = Math.atan2(c.ay - p.y, c.ax - p.x);
+        spawnProj({
+          x: p.x + Math.cos(a) * 0.5, y: p.y + Math.sin(a) * 0.5,
+          vx: Math.cos(a) * w.pspd, vy: Math.sin(a) * w.pspd,
+          r: 0.26, ttl: 1.5, dmg: wpnDmg(w, c.lvl), pierce: w.pierce || 0, friendly: true,
+          sheet: w.proj, hitFx: 'spark', light: w.glow ? 'rgba(180,140,255,0.4)' : null,
+        });
+        if (w.ammo) p.ammo = Math.max(0, p.ammo - 1);
+        if (w.class === 'crossbow') shake(1.2);
+      } else {
+        SFX.swing();
+        meleeCone(p, c, w.range, w.arc, wpnDmg(w, c.lvl), { knock: w.knock || 1.2, stun: w.stun });
+      }
     },
   },
   fireball: {

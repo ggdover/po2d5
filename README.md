@@ -20,11 +20,30 @@ python3 -m http.server 8000
 |------------------|---------------------------------|
 | `W A S D`        | Move                            |
 | Mouse            | Aim                             |
-| `LMB`            | Default attack (sword swing)    |
+| `LMB`            | Attack with the equipped weapon |
 | `RMB Q E R F 1 2 3` | Skill gem slots              |
 | `Space`          | Dash (brief invulnerability)    |
+| Walk over gear   | Equip it (the old piece drops)  |
 | `M`              | Mute                            |
 | `Enter`          | Resurrect after death           |
+
+## Gear
+
+Helmets, body armour and weapons drop from monsters (rares always drop a piece)
+and are equipped by walking over them — the piece you were wearing drops at your
+feet so you can swap back. Everything you wear is drawn on the character: the
+sheet is re-baked per gear combination, so a horned warhelm, crusader plate and
+a greataxe all show up on the sprite in every animation and all eight facings.
+
+Weapons decide what your default attack *is*:
+
+- **Greatswords** — quick, wide two-handed arc
+- **Axes** — slower wind-up, heavier hit, narrow arc
+- **Maces** — heaviest, knock back and stun
+- **Staves** — feeble swing, but a large spell-damage and mana bonus
+- **Bows** — draw, hold and loose a piercing arrow
+- **Crossbows** — hard-hitting snap shots with recoil, then a reload once the
+  magazine runs dry (the HUD shows bolts remaining)
 
 ## Skill gems
 

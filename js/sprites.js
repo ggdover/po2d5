@@ -48,9 +48,11 @@ function outlineCanvas(c, col) {
 // ACTORS — parametric pixel humanoid
 // ============================================================================
 
+// Monster gear is fixed; the player's is swapped in from the equipment slots at
+// bake time (see playerSheet), which is what makes items visibly modular.
 const ACTOR_DEFS = {
   player: {
-    kind: 'player', weapon: 'sword', wlen: 10,
+    kind: 'player',
     pal: { cloth: '#39405e', clothD: '#252a44', hood: '#2c3050', hoodD: '#1d2038',
            pants: '#2a2438', boots: '#241f2e', skin: '#c19a6b', sleeve: '#333a56',
            belt: '#6b4f2a', trim: '#a07a40', eyes: '#7ff3ff', scarf: '#a83232',
@@ -63,13 +65,13 @@ const ACTOR_DEFS = {
            trim: '#5a3030', eyes: '#d8e84a', face: '#3d4a2c' },
   },
   skeleton: {
-    weapon: 'sword', wlen: 8,
+    wpn: { class: 'sword', len: 8, steel: '#9aa4b0', edge: '#e0e8f0', wood: '#4a4038', trim: '#6e5a3a' },
     pal: { cloth: '#5a5f6e', clothD: '#3d4150', hood: '#d6cdb4', hoodD: '#a29a83',
            pants: '#cfc7b2', boots: '#a29a83', skin: '#d6cdb4', sleeve: '#cfc7b2',
            trim: '#6e5a3a', eyes: '#ff6a4a', face: '#242020', steel: '#9aa4b0', smear: '#c8d2dd' },
   },
   archer: {
-    weapon: 'bow',
+    wpn: { class: 'bow', len: 11, wood: '#6b4a2a', steel: '#c8c8b8', edge: '#e8e8d8', trim: '#8a6a3a' },
     pal: { cloth: '#454a3a', clothD: '#2f332a', hood: '#3a4032', hoodD: '#282c22',
            pants: '#b8b09a', boots: '#8e8672', skin: '#d6cdb4', sleeve: '#cfc7b2',
            trim: '#6e5a3a', eyes: '#ffb03c', face: '#1c1c16', wood: '#6b4a2a' },
@@ -84,30 +86,39 @@ const ACTOR_DEFS = {
 
 const ANIM_SETS = {
   player: [['idle', 4, 6, true], ['run', 8, 14, true], ['melee', 5, 16, false],
-           ['cast', 5, 12, false], ['slam', 6, 12, false], ['dash', 3, 18, false]],
+           ['cast', 5, 12, false], ['slam', 6, 12, false], ['dash', 3, 18, false],
+           ['reload', 5, 6, false]],
   monster: [['idle', 4, 5, true], ['run', 6, 9, true], ['attack', 5, 9, false], ['cast', 5, 8, false]],
 };
 
 function actorPose(def, anim, t, f, nf) {
   const p = { feet: [[0, 0], [0, 0]], hands: [{ fwd: 0, side: 1, up: 3.5 }, { fwd: 0, side: 1, up: 3.5 }],
-              bob: 0, crouch: 0, lean: 0, blade: null, smear: 0, glow: 0, yOff: 0,
+              bob: 0, crouch: 0, lean: 0, wpn: null, smear: 0, glow: 0, yOff: 0,
               scarf: t * TAU, stream: 0 };
-  const sword = def.weapon === 'sword';
-  // Blade poses are expressed against the guard stance that drawActorFrame builds:
-  // the sword carried upright in front of the chest, tip high and tilted forward.
+  const wc = def.wpn ? def.wpn.class : null;
+  const hafted = wc === 'sword' || wc === 'axe' || wc === 'mace' || wc === 'staff';
+  const ranged = wc === 'bow' || wc === 'crossbow';
+  // Hafted weapons are posed against the guard stance drawActorFrame builds: the
+  // weapon carried upright in front of the chest, head high and tilted forward.
   //   sw   rotation off the guard angle (+ swings forward and down)
-  //   fwd  how far ahead of the chest the hilt sits
-  //   side offset toward the sword-hand side (0 = on the body's centre line)
-  //   rise how high the hilt is carried
+  //   fwd  how far ahead of the chest the grip sits
+  //   side offset toward the weapon-hand side (0 = on the body's centre line)
+  //   rise how high the grip is carried
   //   two  both fists on the grip
-  function blade(sw, fwd, side, rise, two) { return { sw: sw, fwd: fwd, side: side, rise: rise, two: two }; }
+  // Ranged weapons ignore sw and aim along the facing instead, taking
+  //   draw   0..1 string pull, which the off hand follows
+  //   recoil px of kick back along the aim
+  function wpn(o) { return o; }
   function bothHands(h) { p.hands = [h, h]; }   // whichever hand is free takes this pose
+  // heavier weapons wind up further and land slower
+  const heft = wc === 'axe' || wc === 'mace' ? 1.15 : 1;
 
   if (anim === 'idle') {
     const br = Math.sin(t * TAU);
     p.bob = Math.round(br * 0.9);
     // carried two-handed, centred in front of the chest
-    if (sword) p.blade = blade(br * 0.06, 3.2, 0, br * 0.4, true);
+    if (hafted) p.wpn = wpn({ sw: br * 0.06, fwd: 3.2, side: 0, rise: br * 0.4, two: true });
+    if (ranged) p.wpn = wpn({ fwd: 3.4, side: 0.6, rise: 1.2 + br * 0.3, draw: wc === 'crossbow' ? 1 : 0 });
     if (def.armsForward) p.hands = [{ fwd: 3, side: 0.5, up: 5.5 }, { fwd: 3.5, side: 0.5, up: 5 }];
   } else if (anim === 'run') {
     const ph = t * TAU, spd = def.hunch ? 0.8 : 1;
@@ -120,23 +131,29 @@ function actorPose(def, anim, t, f, nf) {
     } else {
       p.hands = [{ fwd: Math.sin(ph + Math.PI) * 2.4, side: 1, up: 4 }, { fwd: Math.sin(ph) * 2.4, side: 1, up: 4 }];
     }
-    // blade stays up in front, riding the stride
-    if (sword) p.blade = blade(Math.sin(ph) * 0.1, 3.0, 0.2, 0.3 - Math.abs(Math.sin(ph)) * 0.6, true);
+    // weapon stays up in front, riding the stride
+    if (hafted) p.wpn = wpn({ sw: Math.sin(ph) * 0.1, fwd: 3.0, side: 0.2, rise: 0.3 - Math.abs(Math.sin(ph)) * 0.6, two: true });
+    if (ranged) p.wpn = wpn({ fwd: 3.0, side: 0.8, rise: 1.0 - Math.abs(Math.sin(ph)) * 0.5, draw: wc === 'crossbow' ? 1 : 0 });
   } else if (anim === 'melee' || anim === 'attack') {
-    if (sword) {
+    if (hafted) {
       // guard -> cock back over the shoulder -> chop down through the front -> settle back to guard
       const sw = [-0.55, -1.05, 1.95, 2.75, 0.5];
       const fwd = [1.2, 0.6, 4.2, 4.0, 3.2];
       const sid = [0.8, 1.2, 0.4, 0, 0.2];
       const rise = [1.6, 2.6, 0.8, 0.5, 0.4];
       const lean = [-1, -1.5, 2.5, 1.5, 0.5], smr = [0, 0, 1, 0.4, 0];
-      p.blade = blade(sw[f], fwd[f], sid[f], rise[f], true);
+      p.wpn = wpn({ sw: sw[f] * heft, fwd: fwd[f], side: sid[f], rise: rise[f], two: true });
       p.lean = lean[f]; p.smear = smr[f];
-    } else if (def.weapon === 'bow') {
-      p.hands[0] = { fwd: 4, side: 0, up: 5 };                    // bow arm
-      const pull = [1, 0.5, 0, 3.5, 3][f];                        // draw then release
-      p.hands[1] = { fwd: pull, side: 0.5, up: 5 };
-      p.lean = 1;
+    } else if (wc === 'bow') {
+      // raise -> draw to full -> loose -> string snaps home -> recover
+      const draw = [0.3, 0.75, 1, 0, 0][f];
+      p.wpn = wpn({ fwd: [3.6, 3.8, 4.0, 4.0, 3.6][f], side: 0.4, rise: [1.4, 1.6, 1.8, 1.8, 1.4][f], draw: draw });
+      p.lean = [0.5, 1, 1.5, 0.5, 0][f];
+    } else if (wc === 'crossbow') {
+      // level it, snap the shot, ride the kick out
+      p.wpn = wpn({ fwd: [4.0, 4.0, 3.8, 3.8, 3.8][f], side: 0.4, rise: [1.2, 1.6, 1.4, 1.2, 1.2][f],
+                    draw: f === 0 ? 1 : 0, recoil: [0, 2.6, 1.6, 0.7, 0][f] });
+      p.lean = [1, -1.5, -0.8, 0, 0.5][f];
     } else { // claw / lunge
       const fw = [-1, -2, 4.5, 3.5, 1][f];
       p.hands = [{ fwd: fw, side: 0.6, up: 5.5 }, { fwd: fw + 0.5, side: 0.6, up: 5 }];
@@ -148,22 +165,25 @@ function actorPose(def, anim, t, f, nf) {
     p.glow = gl;
     p.hands = [{ fwd: fw - 0.5, side: 0.3, up: 6 }, { fwd: fw, side: 0.3, up: 6.5 }];
     p.lean = f >= 3 ? 1.5 : -0.5;
-    // sword arm keeps the guard, the free hand channels the spell
-    if (sword) {
+    // weapon arm keeps the guard, the free hand channels the spell
+    if (hafted) {
       const sw = [-0.12, -0.22, -0.3, -0.1, 0][f];
-      p.blade = blade(sw, [3.0, 2.8, 2.6, 3.6, 3.4][f], [1.0, 1.2, 1.4, 0.8, 0.8][f], [0.4, 0.9, 1.2, 0.2, 0][f]);
+      p.wpn = wpn({ sw: sw, fwd: [3.0, 2.8, 2.6, 3.6, 3.4][f], side: [1.0, 1.2, 1.4, 0.8, 0.8][f],
+                    rise: [0.4, 0.9, 1.2, 0.2, 0][f] });
       bothHands({ fwd: fw, side: 0.3, up: 6.5 });
     }
+    if (ranged) p.wpn = wpn({ fwd: 2.4, side: 1.6, rise: 0.6, draw: wc === 'crossbow' ? 1 : 0 });
   } else if (anim === 'slam') {
     const yOff = [-2, -5, -4, 0, 0, 0], cr = [0, 0, 0, 3, 2, 1];
     const smr = [0, 0, 0, 1, 0.4, 0];
     p.yOff = yOff[f]; p.crouch = cr[f]; p.smear = smr[f];
-    // guard -> raise overhead -> drive the tip into the ground in front
-    if (sword) {
+    // guard -> raise overhead -> drive the head into the ground in front
+    if (hafted) {
       const sw = [-0.4, -0.7, -0.85, 2.1, 2.5, 0.6];
-      p.blade = blade(sw[f], [1.2, 0.6, 0.3, 3.6, 3.2, 3.0][f],
-                      [0.4, 0.6, 0.8, 0.2, 0, 0.4][f], [2.5, 4, 5, 1, 0.5, 0.5][f], true);
+      p.wpn = wpn({ sw: sw[f], fwd: [1.2, 0.6, 0.3, 3.6, 3.2, 3.0][f],
+                    side: [0.4, 0.6, 0.8, 0.2, 0, 0.4][f], rise: [2.5, 4, 5, 1, 0.5, 0.5][f], two: true });
     }
+    if (ranged) p.wpn = wpn({ fwd: 2.0, side: 1.4, rise: [-1, -1, -1, 1, 0.6, 0][f], draw: wc === 'crossbow' ? 1 : 0 });
     p.hands[0] = { fwd: 1.5, side: -0.5, up: f >= 3 ? 2 : 6 };
     p.hands[1] = p.hands[0];
     p.lean = f >= 3 ? 2 : 0;
@@ -172,10 +192,142 @@ function actorPose(def, anim, t, f, nf) {
     p.feet = [[-3, 1], [-2, 0.5]];
     p.hands = [{ fwd: -2, side: 1, up: 5 }, { fwd: -2.5, side: 1, up: 5 }];
     p.bob = -1;
-    // blade tucked back along the body, still upright
-    if (sword) p.blade = blade([-0.45, -0.55, -0.4][f], [0.8, 0.5, 1.0][f], 0.6, [1, 1.3, 0.9][f], true);
+    // weapon tucked back along the body, still upright
+    if (hafted) p.wpn = wpn({ sw: [-0.45, -0.55, -0.4][f], fwd: [0.8, 0.5, 1.0][f], side: 0.6,
+                              rise: [1, 1.3, 0.9][f], two: true });
+    if (ranged) p.wpn = wpn({ fwd: [0.8, 0.5, 1.0][f], side: 1.8, rise: 0.4, draw: wc === 'crossbow' ? 1 : 0 });
+  } else if (anim === 'reload') {
+    // crossbow: tip it up, haul the string back to the catch, level it again
+    const dr = [0, 0.2, 0.5, 0.8, 1][f];
+    p.bob = [0, -1, -1, 0, 0][f];
+    p.lean = [-1, -2, -2, -1, 0][f];
+    if (ranged) p.wpn = wpn({ fwd: [3.0, 2.2, 2.0, 2.4, 3.2][f], side: [0.6, 1.4, 1.6, 1.2, 0.6][f],
+                              rise: [1.2, 2.4, 2.8, 2.2, 1.2][f], draw: dr });
+    else if (hafted) p.wpn = wpn({ sw: 0, fwd: 3.2, side: 0, rise: 0, two: true });
   }
   return p;
+}
+
+// ---------------------------------------------------------------------------
+// Weapon silhouettes. Drawn in screen space from a grip point along `ang`, so
+// the same routine serves the animated actor sheets and the item icons.
+//   opts.draw   0..1 bow/crossbow string pull
+//   opts.smear  swing trail strength, opts.smearDir which way it lags
+// ---------------------------------------------------------------------------
+function drawWeaponShape(g, w, gx, gy, ang, pal, opts) {
+  opts = opts || {};
+  const len = w.len || 10;
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  const px = -sa, py = ca;                       // perpendicular to the shaft
+  const steel = w.steel || '#c8d2dd', edge = w.edge || '#f0f6ff';
+  const wood = w.wood || '#5a4632', trim = w.trim || '#8a6a3a';
+  function at(along, off) { return [gx + ca * along + px * off, gy + sa * along + py * off]; }
+  function dot(along, off, col, w2, h2) { const q = at(along, off); P(g, Math.round(q[0]), Math.round(q[1]), col, w2, h2); }
+  function seg(a0, o0, a1, o1, col, th) {
+    const q0 = at(a0, o0), q1 = at(a1, o1);
+    pline(g, q0[0], q0[1], q1[0], q1[1], col, th || 1);
+  }
+
+  if (w.class === 'bow') {
+    // A bow's limbs run along world-up, which is straight up the screen at any
+    // facing — only the string and the arrow follow the aim. Shooting at the
+    // camera that collapses to one vertical line, so cant the limbs over as the
+    // shot turns head-on, the way an archer angles the bow anyway.
+    const draw = opts.draw || 0, R = len * 0.5, back = 2.2;
+    const cant = 0.55 * (1 - Math.min(1, Math.abs(ca) / 0.5)) * (opts.skew || 1);
+    const ux = Math.sin(cant), uy = -Math.cos(cant);
+    const string = w.steel || '#c8c8b8';
+    const tips = [];
+    for (const s of [-1, 1]) {
+      const tx2 = gx - ca * back + ux * R * s, ty2 = gy - sa * back + uy * R * s;
+      const mx = gx - ca * 0.4 + ux * R * 0.6 * s, my = gy - sa * 0.4 + uy * R * 0.6 * s;
+      pline(g, gx, gy, mx, my, wood, 1);         // limb curves back from the grip
+      pline(g, mx, my, tx2, ty2, wood, 1);
+      tips.push([tx2, ty2]);
+    }
+    const nock = [gx - ca * (back + draw * 4.8), gy - sa * (back + draw * 4.8)];
+    pline(g, tips[0][0], tips[0][1], nock[0], nock[1], string, 1);
+    pline(g, nock[0], nock[1], tips[1][0], tips[1][1], string, 1);
+    if (draw > 0.15) {                           // arrow nocked on the string
+      const atip = [nock[0] + ca * 7 + ux * 0.6, nock[1] + sa * 7 + uy * 0.6];
+      pline(g, nock[0], nock[1], atip[0], atip[1], '#8a7a5a', 1);
+      P(g, Math.round(atip[0]), Math.round(atip[1]), edge);
+    }
+    P(g, Math.round(gx), Math.round(gy), trim);  // grip wrap
+    if (w.glow) { g.globalAlpha = 0.45; P(g, Math.round(gx), Math.round(gy - R), w.glow, 2, 2); g.globalAlpha = 1; }
+    return;
+  }
+  if (w.class === 'crossbow') {
+    // Held level, so its limbs lie in the ground plane: squash the perpendicular
+    // to sit them in the isometric floor rather than standing them upright.
+    const draw = opts.draw || 0, R = len * 0.44;
+    const qx = -sa, qy = ca * 0.6;
+    function cat(along, off) { return [gx + ca * along + qx * off, gy + sa * along + qy * off]; }
+    function cseg(a0, o0, a1, o1, col) {
+      const q0 = cat(a0, o0), q1 = cat(a1, o1);
+      pline(g, q0[0], q0[1], q1[0], q1[1], col, 1);
+    }
+    cseg(-2.4, 0, len * 0.55, 0, wood);          // stock
+    P(g, Math.round(gx - ca * 2.4), Math.round(gy - sa * 2.4), trim);
+    const fa = len * 0.45;                       // prod across the front
+    cseg(fa - 0.6, -R, fa + 0.6, -R * 0.35, steel);
+    cseg(fa + 0.6, -R * 0.35, fa + 0.6, R * 0.35, steel);
+    cseg(fa + 0.6, R * 0.35, fa - 0.6, R, steel);
+    const st = fa - 0.8 - draw * 3.8;            // string sits forward once spent
+    cseg(fa - 0.6, -R, st, 0, '#c8c8b8');
+    cseg(st, 0, fa - 0.6, R, '#c8c8b8');
+    if (draw > 0.7) {                            // bolt seated in the groove
+      cseg(st, 0, st + 5, 0, '#8a7a5a');
+      const bt = cat(st + 5, 0);
+      P(g, Math.round(bt[0]), Math.round(bt[1]), edge);
+    }
+    if (w.glow) { g.globalAlpha = 0.45; const q = cat(fa, 0); P(g, Math.round(q[0]), Math.round(q[1]), w.glow, 2, 2); g.globalAlpha = 1; }
+    return;
+  }
+
+  // hafted: shaft from the fists out to the head
+  const shaftCol = w.class === 'sword' ? steel : wood;
+  seg(1, 0, len, 0, shaftCol, 1);
+  if (w.class === 'sword') {
+    dot(len * 0.85, 0, edge);                    // blade highlight
+    dot(1, 1, trim); dot(1, -1, trim);           // crossguard
+    dot(-(opts.two ? 2.6 : 1.4), 0, trim);       // pommel
+  } else if (w.class === 'axe') {
+    const side = 1;                              // bearded head hangs off one side
+    for (let i = 0; i < 4; i++) {
+      const wdt = i === 0 || i === 3 ? 2 : 3;
+      for (let o = 1; o <= wdt; o++) dot(len - 3 + i, o * side, o === wdt ? edge : steel);
+    }
+    dot(len, 0, steel);
+    dot(-1.4, 0, trim);
+  } else if (w.class === 'mace') {
+    const h = at(len - 1, 0);
+    fillCircle(g, Math.round(h[0]), Math.round(h[1]), 2, steel);
+    dot(len - 1.6, -1.6, edge); dot(len - 1.6, 1.6, edge);   // flanges
+    dot(len + 1.2, 0, edge); dot(len - 3.4, 0, edge);
+    dot(-1.4, 0, trim);
+  } else if (w.class === 'staff') {
+    const h = at(len, 0);
+    if (w.glow) {
+      g.globalAlpha = 0.45;
+      fillCircle(g, Math.round(h[0]), Math.round(h[1]), 3, w.glow);
+      g.globalAlpha = 1;
+    }
+    fillCircle(g, Math.round(h[0]), Math.round(h[1]), 1.5, w.glow || edge);
+    P(g, Math.round(h[0]), Math.round(h[1]), '#ffffff');
+    dot(len - 2.2, 1, trim); dot(len - 2.2, -1, trim);       // prongs cradling the gem
+    dot(-1.4, 0, trim);
+  }
+  if (opts.smear) {
+    const dir = opts.smearDir || 1;
+    g.globalAlpha = 0.45 * opts.smear;
+    for (let a = 0.11; a <= 1.0; a += 0.11) {
+      P(g, Math.round(gx + Math.cos(ang - a * dir) * (len - 1)),
+           Math.round(gy + Math.sin(ang - a * dir) * (len - 1)),
+           (pal && pal.smear) || '#cfe8ff', 2, 2);
+    }
+    g.globalAlpha = 1;
+  }
 }
 
 function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
@@ -208,59 +360,56 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
     return hp;
   }
 
-  // -- sword ------------------------------------------------------------------
-  // The guard is an absolute screen angle (tip up, leaning toward the facing);
-  // every animation is a rotation off it, so the pose reads the same in all 8 dirs.
-  const bl = def.weapon === 'sword' ? p.blade : null;
-  const len = def.wlen || 8;
-  const behind = fy < -0.15;              // facing away, so the blade is on the far side
-  let wang = 0, hiltX = 0, hiltY = 0, swingSign = 1;
-  if (bl) {
-    const swordSide = nearSide;
-    // Which way this facing works on screen: the blade leans off vertical toward
-    // the facing and swings the same way. Due N/S there is no screen-forward to
-    // lean into, so use the sword-hand side — dead vertical would run the blade
-    // straight down the face. Lean and swing must share a sign, or the wind-up
-    // compounds with the lean instead of rotating out of it.
-    const leanSgn = Math.abs(fx) > 0.05 ? (fx > 0 ? 1 : -1) : (rx * swordSide >= 0 ? 1 : -1);
-    wang = -Math.PI / 2 + (0.45 + bl.sw) * leanSgn;
-    swingSign = bl.sw * leanSgn >= 0 ? 1 : -1;    // which way the trail lags
-    hiltX = cx + fx * bl.fwd + rx * bl.side * swordSide;
-    hiltY = shY + 3 - bl.rise + fy * bl.fwd * 0.5;
-    // The lean clears the head on its own in every direction but due S, where the
-    // blade rises dead centre. Nudge only that case, and only sideways-on-screen:
-    // shoving the hilt along the iso perpendicular would park it behind the body.
-    if (!behind && Math.abs(bl.sw) < 0.7 && Math.abs(fx) < 0.3) {
-      const headX = cx + fx * 1.5, headY = shY - 4 + hunch * 0.5;
-      const along = clamp((hiltY - headY) / Math.max(0.2, -Math.sin(wang)), 0, len);
-      const gap = hiltX + Math.cos(wang) * along - headX;   // blade offset at head height
-      const want = leanSgn * 4;
-      if (want > 0 ? gap < want : gap > want) hiltX += want - gap;
-    }
-    hands[swordSide > 0 ? 1 : 0] = { abs: [hiltX, hiltY] };
-    // both fists stacked on the grip
-    if (bl.two) hands[swordSide > 0 ? 0 : 1] =
-      { abs: [hiltX - Math.cos(wang) * 1.5, hiltY - Math.sin(wang) * 1.5] };
-  }
-  function drawSword() {
-    const ca = Math.cos(wang), sa = Math.sin(wang);
-    const tx = hiltX + ca * len, ty = hiltY + sa * len;
-    const trim = pal.trim || '#8a6a3a';
-    const gx = hiltX + ca, gy = hiltY + sa;      // crossguard, above the fists on the grip
-    pline(g, gx, gy, tx, ty, pal.steel || '#c8d2dd', 1);   // blade starts here, so the grip stays visible
-    P(g, Math.round(lerp(hiltX, tx, 0.85)), Math.round(lerp(hiltY, ty, 0.85)), '#f0f6ff');
-    P(g, Math.round(gx - sa), Math.round(gy + ca), trim);
-    P(g, Math.round(gx + sa), Math.round(gy - ca), trim);
-    const grip = bl.two ? 2.6 : 1.4;                              // room for a second fist
-    P(g, Math.round(hiltX - ca * grip), Math.round(hiltY - sa * grip), trim);   // pommel
-    if (p.smear) {
-      g.globalAlpha = 0.45 * p.smear;
-      for (let a = 0.11; a <= 1.0; a += 0.11) {
-        P(g, Math.round(hiltX + Math.cos(wang - a * swingSign) * (len - 1)),
-             Math.round(hiltY + Math.sin(wang - a * swingSign) * (len - 1)), pal.smear || '#cfe8ff', 2, 2);
+  // -- weapon placement -------------------------------------------------------
+  // Hafted weapons hang off an absolute guard angle (head up, leaning toward the
+  // facing) so the pose reads the same in all 8 dirs; ranged weapons aim along
+  // the facing instead and let the off hand ride the string.
+  const W = def.wpn, wc = W ? W.class : null;
+  const ranged = wc === 'bow' || wc === 'crossbow';
+  const wp = W ? p.wpn : null;
+  const len = W ? W.len : 8;
+  const behind = fy < -0.15;              // facing away, so the weapon is on the far side
+  let wang = 0, gripX = 0, gripY = 0, swingSign = 1;
+  if (wp) {
+    const wSide = nearSide;               // carried on the camera side so it never buries
+    gripX = cx + fx * wp.fwd + rx * (wp.side || 0) * wSide;
+    gripY = shY + 3 - (wp.rise || 0) + fy * wp.fwd * 0.5;
+    if (ranged) {
+      wang = Math.atan2(fy, fx);          // pointing where the shot goes
+      if (wp.recoil) { gripX -= Math.cos(wang) * wp.recoil; gripY -= Math.sin(wang) * wp.recoil; }
+      hands[wSide > 0 ? 1 : 0] = { abs: [gripX, gripY] };
+      // the free hand holds the string, so it draws back with it
+      const pull = 1.2 + (wp.draw || 0) * (wc === 'bow' ? 4.8 : 3.4);
+      hands[wSide > 0 ? 0 : 1] = { abs: [gripX - Math.cos(wang) * pull, gripY - Math.sin(wang) * pull] };
+    } else {
+      // Due N/S there is no screen-forward to lean into, so use the weapon-hand
+      // side — dead vertical would run the blade straight down the face. Lean and
+      // swing must share a sign, or the wind-up compounds with the lean instead
+      // of rotating out of it.
+      const leanSgn = Math.abs(fx) > 0.05 ? (fx > 0 ? 1 : -1) : (rx * wSide >= 0 ? 1 : -1);
+      wang = -Math.PI / 2 + (0.45 + wp.sw) * leanSgn;
+      swingSign = wp.sw * leanSgn >= 0 ? 1 : -1;    // which way the trail lags
+      // The lean clears the head on its own in every direction but due S, where the
+      // weapon rises dead centre. Nudge only that case, and only sideways-on-screen:
+      // shoving the grip along the iso perpendicular would park it behind the body.
+      if (!behind && Math.abs(wp.sw) < 0.7 && Math.abs(fx) < 0.3) {
+        const headX = cx + fx * 1.5, headY = shY - 4 + hunch * 0.5;
+        const along = clamp((gripY - headY) / Math.max(0.2, -Math.sin(wang)), 0, len);
+        const gap = gripX + Math.cos(wang) * along - headX;   // weapon offset at head height
+        const want = leanSgn * 4;
+        if (want > 0 ? gap < want : gap > want) gripX += want - gap;
       }
-      g.globalAlpha = 1;
+      hands[wSide > 0 ? 1 : 0] = { abs: [gripX, gripY] };
+      // both fists stacked on the haft
+      if (wp.two) hands[wSide > 0 ? 0 : 1] =
+        { abs: [gripX - Math.cos(wang) * 1.5, gripY - Math.sin(wang) * 1.5] };
     }
+  }
+  function drawWeapon() {
+    // skew: which way to cant a head-on bow, same side the body already leans to
+    const skew = Math.abs(fx) > 0.05 ? (fx > 0 ? 1 : -1) : (rx * nearSide >= 0 ? 1 : -1);
+    drawWeaponShape(g, W, gripX, gripY, wang, pal,
+                    { draw: wp.draw || 0, two: wp.two, smear: p.smear, smearDir: swingSign, skew: skew });
   }
   // -- scarf tail: streams opposite the facing, in depth as well as across --
   function drawScarfTail() {
@@ -274,11 +423,11 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
     }
   }
 
-  // Facing away puts the blade — and the arms reaching for it — on the far side
+  // Facing away puts the weapon — and the arms reaching for it — on the far side
   // of the body, so they go down before the torso and get occluded by it. Same
   // for a scarf streaming away from the camera.
-  const swordBehind = bl && behind;
-  if (swordBehind) { drawSword(); drawArm(-nearSide); drawArm(nearSide); }
+  const wpnBehind = wp && behind;
+  if (wpnBehind) { drawWeapon(); drawArm(-nearSide); drawArm(nearSide); }
   if (towards) drawScarfTail();
 
   // -- legs (hidden under a robe) --
@@ -316,20 +465,61 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
   // subtle top-left light on shoulders
   P(g, Math.round(cx - 2), Math.round(shY), shadeColor(pal.cloth, 1.35), 2, 1);
 
-  // -- arms --
-  if (!swordBehind) drawArm(-nearSide);
+  // -- body armour styling (equipped chest piece) --
+  const bodyStyle = def.body ? def.body.style : null;
+  if (bodyStyle === 'leather') {
+    pline(g, cx - 2, shY + 1, cx + 2, shY + 4, pal.trim, 1);          // strap across the chest
+    P(g, Math.round(cx + rx * 3 * nearSide) - 1, Math.round(shY + ry * nearSide), pal.trim, 2, 1);
+  } else if (bodyStyle === 'mail') {
+    for (let y = Math.round(shY) + 1; y <= hipY; y++) {               // ring texture
+      for (let x = Math.round(cx) - 2; x <= Math.round(cx) + 2; x++) {
+        if ((x + y) % 2 === 0) P(g, x, y, shadeColor(pal.cloth, 1.22));
+      }
+    }
+  } else if (bodyStyle === 'plate') {
+    for (let s = -1; s <= 1; s += 2) {                                // pauldrons
+      const px2 = Math.round(cx + rx * 3 * s), py2 = Math.round(shY + ry * 3 * s);
+      P(g, px2 - 1, py2 - 1, shadeColor(pal.cloth, 1.3), 3, 2);
+      P(g, px2 - 1, py2 + 1, pal.clothD, 3, 1);
+    }
+    P(g, Math.round(cx - 1), Math.round(shY + 1), pal.trim, 1, 4);    // breastplate ridge
+    P(g, Math.round(cx - 2), Math.round(shY + 1), shadeColor(pal.cloth, 1.25), 1, 3);
+  }
 
-  // -- head --
+  // -- arms --
+  if (!wpnBehind) drawArm(-nearSide);
+
+  // -- head + equipped helm --
+  const shape = def.helm ? def.helm.shape : 'hood';
   fillCircle(g, hx, hy, 3, pal.hood);
-  // hood shading on the right/back
   P(g, hx + 2, hy - 1, pal.hoodD, 1, 3);
   P(g, hx + 1, hy + 2, pal.hoodD, 2, 1);
-  P(g, hx - Math.round(fx * 2), hy - 2, pal.hoodD, 1, 1); // hood peak shadow
+  if (shape === 'hood') {
+    P(g, hx - Math.round(fx * 2), hy - 2, pal.hoodD, 1, 1);           // hood peak shadow
+  } else if (shape === 'cap') {
+    P(g, hx - 3, hy + 1, shadeColor(pal.hood, 0.7), 7, 1);            // brim
+    P(g, hx - 2, hy - 3, shadeColor(pal.hood, 1.2), 4, 1);
+  } else if (shape === 'helm' || shape === 'horned' || shape === 'great') {
+    P(g, hx - 3, hy - 1, shadeColor(pal.hood, 1.3), 6, 1);            // brow band
+    P(g, hx - 2, hy - 3, shadeColor(pal.hood, 1.45), 3, 1);           // dome shine
+    if (shape === 'horned') {                                        // horns sweeping up
+      for (let s = -1; s <= 1; s += 2) {
+        P(g, hx + 3 * s, hy - 1, pal.trim || '#a07a40');
+        P(g, hx + 4 * s, hy - 3, pal.trim || '#a07a40');
+      }
+    }
+    if (shape === 'great' && towards) P(g, hx - 3, hy + 1, shadeColor(pal.hood, 0.6), 7, 1);
+  } else if (shape === 'crown') {
+    for (let i = -1; i <= 1; i++) P(g, hx + i * 2, hy - 4 - (i === 0 ? 1 : 0), pal.trim || '#ffd24a');
+    P(g, hx - 3, hy - 2, pal.trim || '#ffd24a', 7, 1);                // circlet band
+  }
   if (towards) {
     const fcx = hx + Math.round(fx * 1.2);
-    P(g, fcx - 1, hy, pal.face || '#161226', 3, 2);
+    const slit = shape === 'great' || shape === 'helm' || shape === 'horned';
+    P(g, fcx - 1, hy, pal.face || '#161226', 3, slit ? 1 : 2);
     P(g, Math.round(hx + fx * 1.2 + rx * 1), hy, pal.eyes);
     P(g, Math.round(hx + fx * 1.2 - rx * 1), hy, pal.eyes);
+    if (slit) P(g, fcx, hy + 1, shadeColor(pal.hood, 0.8), 1, 2);     // nose guard
   }
 
   // -- scarf: knot at the collar always shows, the tail only when it is nearer
@@ -337,22 +527,14 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
   if (pal.scarf) P(g, Math.round(cx - 1), Math.round(shY), pal.scarf, 2, 1);
   if (!towards) drawScarfTail();
 
-  if (!swordBehind) drawArm(nearSide);
+  if (!wpnBehind) drawArm(nearSide);
 
   // -- weapon --
-  if (bl) {
-    if (!swordBehind) drawSword();
-  } else if (def.weapon === 'bow') {
-    const bp = handPos(hands[0], -1);
-    const bx = bp[0], by = bp[1];
-    pline(g, bx, by - 4, bx + Math.round(fx * 2), by, pal.wood || '#6b4a2a', 1);
-    pline(g, bx + Math.round(fx * 2), by, bx, by + 4, pal.wood || '#6b4a2a', 1);
-    pline(g, bx, by - 4, bx, by + 4, '#c8c8b8', 1);
-  }
+  if (wp && !wpnBehind) drawWeapon();
 
-  // -- cast glow (channelled by whichever hand is not on the hilt) --
+  // -- cast glow (channelled by whichever hand is not on the grip) --
   if (p.glow) {
-    const gs = bl ? -nearSide : 1;   // never the hand on the hilt
+    const gs = wp ? -nearSide : 1;   // never the hand on the grip
     const hp2 = handPos(hands[gs < 0 ? 0 : 1], gs);
     g.globalAlpha = clamp(p.glow * 0.7, 0, 1);
     fillCircle(g, hp2[0] + fx, hp2[1] + fy, 1 + p.glow, pal.glow || '#bfe6ff');
@@ -384,6 +566,72 @@ function bakeActor(def) {
     rowBase += 8;
   }
   return meta;
+}
+
+// ---------------------------------------------------------------------------
+// The player's sheet depends on what they are wearing, so it is baked per gear
+// combination and cached. Equipping re-bakes (~a few hundred frames) once and
+// every later swap back to that loadout is free.
+// ---------------------------------------------------------------------------
+const PLAYER_SHEETS = {};
+const PLAYER_SHEET_LRU = [];
+
+function playerSheet(eq) {
+  const key = eq.helm.id + '|' + eq.body.id + '|' + eq.weapon.id;
+  let sheet = PLAYER_SHEETS[key];
+  if (!sheet) {
+    sheet = PLAYER_SHEETS[key] = bakeActor({
+      kind: 'player',
+      pal: Object.assign({}, ACTOR_DEFS.player.pal, eq.body.pal, eq.helm.pal),
+      helm: eq.helm, body: eq.body, wpn: eq.weapon, robe: eq.body.robe,
+    });
+    PLAYER_SHEET_LRU.push(key);
+    if (PLAYER_SHEET_LRU.length > 10) delete PLAYER_SHEETS[PLAYER_SHEET_LRU.shift()];
+  }
+  return sheet;
+}
+
+// -- item icons: the same shapes the actor wears, drawn small for drops/HUD ---
+const ITEM_ICONS = {};
+
+function bakeItemIcon(item) {
+  if (ITEM_ICONS[item.id]) return ITEM_ICONS[item.id];
+  const [c, g] = mkc(16, 16);
+  if (item.slot === 'weapon') {
+    const scale = Math.min(1, 11 / (item.len || 10));
+    const w2 = Object.assign({}, item, { len: (item.len || 10) * scale });
+    if (item.class === 'bow' || item.class === 'crossbow') {
+      drawWeaponShape(g, w2, 4, 8, 0, null, { draw: item.class === 'crossbow' ? 1 : 0.35 });
+    } else {
+      drawWeaponShape(g, w2, 3, 13, -Math.PI / 4, null, {});
+    }
+  } else if (item.slot === 'helm') {
+    const pal = Object.assign({}, ACTOR_DEFS.player.pal, item.pal);
+    fillCircle(g, 8, 9, 4, pal.hood);
+    P(g, 4, 8, shadeColor(pal.hood, 1.3), 8, 1);
+    P(g, 10, 6, pal.hoodD, 1, 4);
+    if (item.shape === 'horned') { P(g, 3, 6, pal.trim || '#a07a40'); P(g, 13, 6, pal.trim || '#a07a40'); }
+    if (item.shape === 'crown') { for (let i = -1; i <= 1; i++) P(g, 8 + i * 3, 3 - (i === 0 ? 1 : 0), '#ffd24a'); }
+    if (item.shape === 'cap') P(g, 3, 10, shadeColor(pal.hood, 0.7), 10, 1);
+    if (item.shape === 'great') P(g, 5, 9, '#161226', 6, 1);
+  } else {
+    const pal = Object.assign({}, ACTOR_DEFS.player.pal, item.pal);
+    for (let y = 3; y <= 13; y++) {
+      const w2 = 3 + (y - 3) * 0.22;
+      for (let x = Math.round(8 - w2); x <= Math.round(8 + w2); x++) {
+        if (item.style === 'robe' && y === 13 && (x + y) % 3 === 0) continue;
+        P(g, x, y, x > 8 ? pal.clothD : pal.cloth);
+      }
+    }
+    P(g, 4, 3, shadeColor(pal.cloth, 1.35), 3, 1);
+    if (item.style === 'plate') { P(g, 3, 3, shadeColor(pal.cloth, 1.3), 3, 2); P(g, 10, 3, shadeColor(pal.cloth, 1.3), 3, 2); }
+    if (item.style === 'mail') for (let y = 4; y <= 12; y += 2) for (let x = 6; x <= 10; x += 2) P(g, x, y, shadeColor(pal.cloth, 1.22));
+    if (item.style === 'leather') pline(g, 5, 4, 11, 10, pal.trim, 1);
+    P(g, 5, 11, pal.belt || pal.clothD, 6, 1);
+  }
+  outlineCanvas(c);
+  ITEM_ICONS[item.id] = { img: c, ax: 8, ay: 14 };
+  return ITEM_ICONS[item.id];
 }
 
 // -- bloater: a shambling gas-bloated corpse, custom body --------------------
@@ -642,6 +890,11 @@ function bakeProjectile(kind) {
       pline(g, ox + 4, 6, ox + 16, 6, '#8a7a5a', 1);
       P(g, ox + 15, 5, '#c8c8c8', 2, 2);
       P(g, ox + 4, 5, '#a0a0a0', 1, 3);
+    } else if (kind === 'bolt') {              // shorter and heavier than an arrow
+      pline(g, ox + 7, 6, ox + 16, 6, '#6a5a44', 1);
+      P(g, ox + 14, 5, '#e8f0f8', 3, 2);
+      P(g, ox + 7, 5, '#8a929e', 1, 3);
+      g.globalAlpha = 0.4; pline(g, ox + 3, 6, ox + 7, 6, '#c8d2dd', 1); g.globalAlpha = 1;
     } else if (kind === 'cultbolt') {
       fillCircle(g, ox + 13, 6, 3, '#8a3aa8');
       fillCircle(g, ox + 13, 6, 2, '#c86bff');
@@ -903,7 +1156,7 @@ function bakeIcon(id) {
 // ============================================================================
 
 function buildSprites() {
-  SHEETS.player = bakeActor(ACTOR_DEFS.player);
+  SHEETS.player = playerSheet(starterEq());
   SHEETS.zombie = bakeActor(ACTOR_DEFS.zombie);
   SHEETS.skeleton = bakeActor(ACTOR_DEFS.skeleton);
   SHEETS.archer = bakeActor(ACTOR_DEFS.archer);
@@ -925,6 +1178,7 @@ function buildSprites() {
     frostbolt: bakeProjectile('frostbolt'),
     knife: bakeProjectile('knife'),
     arrow: bakeProjectile('arrow'),
+    bolt: bakeProjectile('bolt'),
     cultbolt: bakeProjectile('cultbolt'),
   };
 

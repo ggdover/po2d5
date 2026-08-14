@@ -83,19 +83,41 @@ function startRun() {
 }
 
 // --- player update -------------------------------------------------------------
+// the default attack borrows its timing from the equipped weapon, so a crossbow
+// snaps and a greataxe winds up
+function attackTiming(p, gemId) {
+  const gem = GEMS[gemId];
+  if (gemId !== 'strike') return { ct: gem.ct, hitFrac: gem.hitFrac };
+  const w = weaponOf(p);
+  return { ct: w.ct, hitFrac: w.hitFrac };
+}
+
+function startReload(p) {
+  const w = weaponOf(p);
+  if (!w.ammo || p.reloadT > 0 || p.ammo >= w.ammo) return;
+  p.reloadT = w.reload;
+  p.lock = w.reload;
+  p.cast = null;
+  p.anim = 'reload'; p.animT = 0; p.animDur = w.reload;
+  SFX.reload();
+}
+
 function tryCastSlot(i) {
   const p = G.player, slot = p.slots[i];
   if (!slot) return;
   const gem = GEMS[slot.id];
-  if (p.lock > 0 || p.dash > 0) return;
+  if (p.lock > 0 || p.dash > 0 || p.reloadT > 0) return;
   if ((p.cds[slot.id] || 0) > 0) return;
   if (p.mana < gem.mana) return;
+  const w = weaponOf(p);
+  if (slot.id === 'strike' && w.ammo && p.ammo <= 0) { startReload(p); return; }
+  const tm = attackTiming(p, slot.id);
   p.mana -= gem.mana;
   p.cds[slot.id] = gem.cd;
-  p.lock = gem.ct;
-  p.anim = gem.anim; p.animT = 0; p.animDur = gem.ct;
+  p.lock = tm.ct;
+  p.anim = gem.anim; p.animT = 0; p.animDur = tm.ct;
   const mw = mouseWorld();
-  p.cast = { gem: slot.id, lvl: slot.lvl, ax: mw[0], ay: mw[1], fireAt: G.time + gem.ct * gem.hitFrac, done: false };
+  p.cast = { gem: slot.id, lvl: slot.lvl, ax: mw[0], ay: mw[1], fireAt: G.time + tm.ct * tm.hitFrac, done: false };
 }
 
 function updatePlayer(dt) {
@@ -108,6 +130,7 @@ function updatePlayer(dt) {
   p.hurtT = Math.max(0, p.hurtT - dt);
   p.dashCd = Math.max(0, p.dashCd - dt);
   p.lock = Math.max(0, p.lock - dt);
+  p.pickupCd = Math.max(0, p.pickupCd - dt);
   for (const k in p.cds) p.cds[k] = Math.max(0, p.cds[k] - dt);
   p.animT += dt;
 
@@ -120,6 +143,14 @@ function updatePlayer(dt) {
   if (p.cast && !p.cast.done && G.time >= p.cast.fireAt) {
     p.cast.done = true;
     GEMS[p.cast.gem].fire(p, p.cast);
+  }
+
+  // crossbow: crank a fresh bolt in once the magazine runs dry
+  if (p.reloadT > 0) {
+    p.reloadT -= dt;
+    if (p.reloadT <= 0) { p.ammo = weaponOf(p).ammo; p.reloadT = 0; }
+  } else if (weaponOf(p).ammo && p.ammo <= 0 && p.lock <= 0 && p.dash <= 0) {
+    startReload(p);
   }
 
   // movement input (screen-relative WASD mapped into iso world space)
@@ -183,8 +214,20 @@ function updatePlayer(dt) {
   for (let i = G.drops.length - 1; i >= 0; i--) {
     const d = G.drops[i];
     d.t += dt;
+    if (d.grace > 0) { d.grace -= dt; continue; }   // don't re-grab what you just swapped off
     if (dist(d.x, d.y, p.x, p.y) < 0.8) {
-      if (d.kind === 'gem') addGem(d.gem);
+      if (d.kind === 'item') {
+        if (p.pickupCd > 0) continue;               // one swap per pass, or you ping-pong on a pile
+        const prev = equipItem(p, d.item);
+        p.pickupCd = 0.8;
+        SFX.equip();
+        msg('EQUIPPED: ' + d.item.name, TIER_COL[d.item.tier]);
+        addText(p.x, p.y, d.item.name, TIER_COL[d.item.tier]);
+        if (prev) {
+          const dp = dropItem(p.x + rand(-0.7, 0.7), p.y + rand(-0.7, 0.7), prev);
+          if (dp) dp.grace = 3;                     // leave room to walk off it
+        }
+      } else if (d.kind === 'gem') addGem(d.gem);
       else if (d.kind === 'hporb') { p.hp = Math.min(p.hpMax, p.hp + p.hpMax * 0.25); SFX.pickup(); addText(p.x, p.y, 'LIFE', '#e05a5a'); }
       else { p.mana = Math.min(p.manaMax, p.mana + p.manaMax * 0.4); SFX.pickup(); addText(p.x, p.y, 'MANA', '#5a8ae0'); }
       G.drops.splice(i, 1);
@@ -271,7 +314,7 @@ function drawShadow(sx, sy, rx, ry) {
 }
 
 function drawPlayerAt(p, sx, sy, alpha) {
-  const sheet = SHEETS.player;
+  const sheet = playerSheet(p.eq);   // cached per gear combination
   let anim = p.anim, tv;
   const a = sheet.anims[anim] || sheet.anims.idle;
   if (!sheet.anims[anim]) anim = 'idle';
@@ -337,7 +380,17 @@ function render() {
     list.push({ sy: sy, draw: (function (d2, sx2, sy2) { return function () {
       const bobv = Math.sin(d2.t * 3) * 1.5;
       drawShadow(sx2, sy2, 4, 2);
-      if (d2.kind === 'gem') {
+      if (d2.kind === 'item') {
+        const ic = bakeItemIcon(d2.item);
+        const col = TIER_COL[d2.item.tier];
+        if (d2.item.tier > 0) {                       // rarity beacon
+          ctx.globalAlpha = 0.16 + 0.09 * Math.sin(d2.t * 4);
+          ctx.fillStyle = col;
+          ctx.fillRect(Math.round(sx2 - 5), Math.round(sy2 - 24 - bobv), 10, 24);
+          ctx.globalAlpha = 1;
+        }
+        ctx.drawImage(ic.img, Math.round(sx2 - ic.ax), Math.round(sy2 - ic.ay - 2 - bobv));
+      } else if (d2.kind === 'gem') {
         const gs = gemSheet(GEMS[d2.gem].color);
         blit(ctx, gs, 'a', 0, frameOf(gs, 'a', d2.t), sx2, sy2 - 3 - bobv);
       } else {
@@ -699,6 +752,40 @@ function drawUI() {
     drawTextS(ctx, SLOT_KEYS[i].label, x + 8, by + 19, '#8a806c', 1, 'center');
   }
 
+  // equipment panel — what you are wearing, and what it is called
+  const eqOrder = ['helm', 'body', 'weapon'];
+  for (let i = 0; i < 3; i++) {
+    const it = p.eq[eqOrder[i]];
+    const x = 4 + i * 17, y = 4;
+    ctx.fillStyle = '#0c0a14'; ctx.fillRect(x, y, 15, 15);
+    ctx.strokeStyle = '#3a3446'; ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, 14, 14);
+    const ic = bakeItemIcon(it);
+    ctx.drawImage(ic.img, x - 1, y - 1);
+    if (it.tier > 0) {
+      ctx.strokeStyle = TIER_COL[it.tier]; ctx.globalAlpha = 0.7;
+      ctx.strokeRect(x + 0.5, y + 0.5, 14, 14);
+      ctx.globalAlpha = 1;
+    }
+  }
+  const wq = weaponOf(p);
+  drawTextS(ctx, wq.name, 4, 22, TIER_COL[wq.tier], 1, 'left');
+
+  // crossbow magazine
+  if (wq.ammo) {
+    for (let i = 0; i < wq.ammo; i++) {
+      const bx2 = 4 + i * 5, by2 = 30;
+      ctx.fillStyle = i < p.ammo ? '#c8d2dd' : '#3a3446';
+      ctx.fillRect(bx2, by2, 3, 5);
+    }
+    if (p.reloadT > 0) {
+      const rw = Math.round(28 * (1 - p.reloadT / wq.reload));
+      ctx.fillStyle = '#0a0810'; ctx.fillRect(4, 38, 28, 3);
+      ctx.fillStyle = '#c8a05a'; ctx.fillRect(4, 38, rw, 3);
+      drawTextS(ctx, 'RELOAD', 36, 37, '#c8a05a', 1, 'left');
+    }
+  }
+
   // dash indicator
   const dc = clamp(1 - p.dashCd / 0.9, 0, 1);
   drawTextS(ctx, 'SPACE', 40, VIEW_H - 52, dc >= 1 ? '#c8b98a' : '#4a4456', 1, 'center');
@@ -727,7 +814,8 @@ function drawTitle() {
   drawTextS(ctx, 'MOUSE - AIM AND ATTACK', cx, 130, '#c8b98a', 1, 'center');
   drawTextS(ctx, 'Q E R F 1 2 3 - SKILL GEMS', cx, 140, '#c8b98a', 1, 'center');
   drawTextS(ctx, 'SPACE - DASH      M - MUTE', cx, 150, '#c8b98a', 1, 'center');
-  drawTextS(ctx, 'SLAY THE DAMNED. CLAIM THEIR SKILL GEMS.', cx, 172, '#8a806c', 1, 'center');
+  drawTextS(ctx, 'WALK OVER GEAR TO EQUIP IT', cx, 160, '#c8b98a', 1, 'center');
+  drawTextS(ctx, 'SLAY THE DAMNED. TAKE THEIR GEMS AND THEIR ARMS.', cx, 176, '#8a806c', 1, 'center');
   if (Math.floor(G.time * 2) % 2 === 0) {
     drawTextS(ctx, 'CLICK TO BEGIN', cx, 200, '#ffd24a', 2, 'center');
   }
