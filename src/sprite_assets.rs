@@ -303,14 +303,18 @@ fn active_marker() -> PathBuf {
     Path::new(SPRITE_ROOT).join("active")
 }
 
-/// The pack the game loads when no `--pack` is given.
+/// The pack the game loads when no `--pack` is given: whatever
+/// assets/sprites/active names, and otherwise `base` if it has been exported —
+/// so art edited straight into the exported pack shows up without having to
+/// know that the marker file exists.
 pub fn active_pack() -> Option<String> {
-    let name = std::fs::read_to_string(active_marker()).ok()?;
-    let name = name.trim().to_string();
-    if name.is_empty() || !pack_dir(&name).is_dir() {
-        return None;
+    if let Ok(name) = std::fs::read_to_string(active_marker()) {
+        let name = name.trim().to_string();
+        if !name.is_empty() && pack_dir(&name).is_dir() {
+            return Some(name);
+        }
     }
-    Some(name)
+    pack_dir(BASE_PACK).is_dir().then(|| BASE_PACK.to_string())
 }
 
 fn json_escape(s: &str) -> String {

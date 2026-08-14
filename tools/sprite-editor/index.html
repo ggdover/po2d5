@@ -33,6 +33,7 @@
   button.on { background: #3a2f1a; border-color: var(--gold); color: var(--hot); }
   button.warn:hover { border-color: var(--warn); color: var(--warn); }
   button.go { border-color: #3c5a34; color: var(--good); }
+  button.nag { border-color: var(--hot); color: var(--hot); background: #3a2f1a; }
   button.go:hover { background: #1d2a19; }
   .sep { width: 1px; height: 20px; background: var(--line); margin: 0 3px; }
   label.chk { color: var(--dim); display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
@@ -435,7 +436,13 @@ async function refreshState(keepPack) {
   cs.innerHTML = `<option value="">off</option>` + packs.filter((p) => p.name !== pack)
     .map((p) => `<option value="${p.name}"${p.name === cmpPack ? " selected" : ""}>${p.name}</option>`).join("");
   $("newfrom").innerHTML = packs.map((p) => `<option${p.name === pack ? " selected" : ""}>${p.name}</option>`).join("");
-  $("st_pack").textContent = `pack ${pack}${activePack ? ` · game boots ${activePack}` : " · game boots baked art"}`;
+  // make it obvious when you are painting a pack the game will not load
+  const stale = activePack !== pack;
+  $("setactive").classList.toggle("nag", stale);
+  $("setactive").textContent = stale ? `use "${pack}" in game` : "used in game ✓";
+  $("st_pack").textContent =
+    `pack ${pack} · game boots ${activePack || "baked art"}${stale ? "  ← click \u201cuse in game\u201d" : ""}`;
+  $("st_pack").style.color = stale ? "var(--hot)" : "var(--dim)";
 }
 
 async function loadManifest() {

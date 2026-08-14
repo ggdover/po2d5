@@ -71,12 +71,16 @@ def list_packs():
 
 
 def active_pack():
+    """The pack the game will boot: the marker if it names a real pack, else
+    `base` when it exists — the same fallback sprite_assets.rs applies."""
     try:
         with open(ACTIVE_FILE) as f:
             name = f.read().strip()
-        return name if os.path.isdir(pack_dir(name)) else None
+        if name and os.path.isdir(pack_dir(name)):
+            return name
     except OSError:
-        return None
+        pass
+    return BASE if os.path.isdir(pack_dir(BASE)) else None
 
 
 def digest(path):

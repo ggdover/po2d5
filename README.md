@@ -142,6 +142,9 @@ the pristine baked set; any other pack is a copy you paint over. In the editor:
 
 - **+ new** — start a version as a copy of the pack you are on
 - **use in game** — write `assets/sprites/active`, so the game boots that pack
+  (with no such file the game boots `base`, so editing the exported pack works
+  straight away; the button turns gold when you are painting a pack the game
+  would *not* load)
 - **▶ play** — launch the game on it right now
 - **compare** — put another pack side by side, with a pixel count of what
   differs and a **diff** overlay that lights up the changed pixels on the canvas
