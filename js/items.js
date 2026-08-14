@@ -21,6 +21,9 @@ function defItem(id, o) {
 //   sword | axe | mace | staff : two-handed swing (melee cone)
 //   bow                        : draw, hold, release
 //   crossbow                   : snap shot with recoil, reload after `ammo` shots
+// `len` is the haft; `head` is the mass on the end of it (how far an axe bit or
+// mace ball reaches past the haft, in pixels), so the rarer, harder-hitting
+// versions of a class are visibly heavier to swing rather than just recoloured.
 // ---------------------------------------------------------------------------
 
 function defWeapon(id, o) {
@@ -51,34 +54,34 @@ defWeapon('sword_vaal', {
 // axes — slower, hit harder, narrower arc
 defWeapon('axe_rusted', {
   class: 'axe', name: 'RUSTED WOODAXE', tier: 0,
-  len: 10, steel: '#8a7a6a', edge: '#c8bca8', wood: '#6b4a2a', trim: '#4a3a24',
+  len: 10, head: 4, steel: '#8a7a6a', edge: '#c8bca8', wood: '#6b4a2a', trim: '#4a3a24',
   dmg: 19, ct: 0.44, arc: 1.0, knock: 1.8,
 });
 defWeapon('axe_reaver', {
   class: 'axe', name: 'REAVER GREATAXE', tier: 1,
-  len: 12, steel: '#b0bac6', edge: '#eef4ff', wood: '#4a3524', trim: '#8a6a3a',
+  len: 12, head: 5, steel: '#b0bac6', edge: '#eef4ff', wood: '#4a3524', trim: '#8a6a3a',
   dmg: 26, ct: 0.46, arc: 1.05, knock: 2.2, mods: { dmg: 1.08 },
 });
 defWeapon('axe_carnage', {
   class: 'axe', name: 'CARNAGE CLEAVER', tier: 2,
-  len: 13, steel: '#c8b0a8', edge: '#ffd8d0', wood: '#3a2018', trim: '#a83232', glow: '#e05a3a',
+  len: 13, head: 6, steel: '#c8b0a8', edge: '#ffd8d0', wood: '#3a2018', trim: '#a83232', glow: '#e05a3a',
   dmg: 34, ct: 0.46, arc: 1.1, knock: 2.6, mods: { dmg: 1.15 },
 });
 
 // maces — heavy, stunning
 defWeapon('mace_bone', {
   class: 'mace', name: 'BONE MAUL', tier: 0,
-  len: 10, steel: '#cfc7b2', edge: '#efe8d4', wood: '#5a5040', trim: '#8e8672',
+  len: 10, head: 4, steel: '#cfc7b2', edge: '#efe8d4', wood: '#5a5040', trim: '#8e8672',
   dmg: 21, ct: 0.48, range: 1.7, arc: 1.1, knock: 2.2, stun: 0.25,
 });
 defWeapon('mace_star', {
   class: 'mace', name: 'MORNING STAR', tier: 1,
-  len: 11, steel: '#a8b2be', edge: '#e8f0f8', wood: '#4a3a2a', trim: '#8a6a3a',
+  len: 11, head: 5, steel: '#a8b2be', edge: '#e8f0f8', wood: '#4a3a2a', trim: '#8a6a3a',
   dmg: 28, ct: 0.5, range: 1.8, arc: 1.1, knock: 2.6, stun: 0.35, mods: { dmg: 1.06 },
 });
 defWeapon('mace_doom', {
   class: 'mace', name: 'DOOMBRINGER MAUL', tier: 2,
-  len: 12, steel: '#b8a8c8', edge: '#f0e0ff', wood: '#2c2438', trim: '#ffd24a', glow: '#ffd24a',
+  len: 12, head: 6, steel: '#b8a8c8', edge: '#f0e0ff', wood: '#2c2438', trim: '#ffd24a', glow: '#ffd24a',
   dmg: 38, ct: 0.52, range: 1.8, arc: 1.15, knock: 3.2, stun: 0.5, mods: { dmg: 1.1 },
 });
 

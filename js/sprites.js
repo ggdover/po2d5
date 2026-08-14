@@ -286,7 +286,10 @@ function drawWeaponShape(g, w, gx, gy, ang, pal, opts) {
     return;
   }
 
-  // hafted: shaft from the fists out to the head
+  // hafted: shaft from the fists out to the head. `w.head` is the mass hung on
+  // the end — how far the bit or ball reaches past the haft, in pixels — so a
+  // rusted woodaxe and a carnage cleaver differ in silhouette, not just palette.
+  const reach = Math.max(2, Math.round(w.head || 4));
   const shaftCol = w.class === 'sword' ? steel : wood;
   seg(1, 0, len, 0, shaftCol, 1);
   if (w.class === 'sword') {
@@ -299,17 +302,39 @@ function drawWeaponShape(g, w, gx, gy, ang, pal, opts) {
     // side that faces away from the body (and leads the swing, since the head
     // sits a quarter turn round the haft in the direction it travels).
     const side = (opts.headSide || 1) < 0 ? -1 : 1;
-    for (let i = 0; i < 4; i++) {
-      const wdt = i === 0 || i === 3 ? 2 : 3;
-      for (let o = 1; o <= wdt; o++) dot(len - 3 + i, o * side, o === wdt ? edge : steel);
+    // `head` is how far the bit reaches out; it runs one row further down the
+    // haft than that, so a heavier head grows in both directions at once. Rows
+    // and offsets step by halves because the haft is rarely at 45 degrees — whole
+    // steps leave holes in the raster once the bit is more than a few px across.
+    const rows = reach + 1, top = len - rows + 1;
+    for (let i = 0; i < rows; i += 0.5) {
+      // crescent: horns top and bottom, fattest just past the middle so the
+      // beard hangs heavy off the haft
+      const u = (i + 0.5) / rows;
+      const wdt = Math.max(1, Math.round(reach * (0.35 + 0.65 * Math.sin(Math.PI * Math.min(1, u * 1.12)))));
+      for (let o = 0.75; o <= wdt; o += 0.5) dot(top + i, o * side, o >= wdt - 0.25 ? edge : steel);
     }
-    dot(len, 0, steel);
+    dot(len, 0, steel);                            // poll standing above the eye
+    if (reach >= 5) dot(len + 1, 0, steel);        // and a spike on the big ones
     dot(-1.4, 0, trim);
   } else if (w.class === 'mace') {
-    const h = at(len - 1, 0);
-    fillCircle(g, Math.round(h[0]), Math.round(h[1]), 2, steel);
-    dot(len - 1.6, -1.6, edge); dot(len - 1.6, 1.6, edge);   // flanges
-    dot(len + 1.2, 0, edge); dot(len - 3.4, 0, edge);
+    // the head is a ball rather than a blade, so `head` sets its bulk; sink it
+    // onto the haft as it grows so the weapon keeps its length
+    const r = reach * 0.5 + 0.2, hc = len + 0.6 - r;
+    const h = at(hc, 0);
+    fillCircle(g, Math.round(h[0]), Math.round(h[1]), r, steel);
+    const lo = at(hc - r * 0.55, r * 0.55), hi = at(hc + r * 0.5, -r * 0.5);
+    P(g, Math.round(lo[0]), Math.round(lo[1]), shadeColor(steel, 0.72));
+    P(g, Math.round(hi[0]), Math.round(hi[1]), edge);
+    // flanges bitten out of the ball rather than floating beside it
+    const fi = r * 0.5, fo = r + 1;
+    seg(hc, -fi, hc, -fo, edge); seg(hc, fi, hc, fo, edge);
+    seg(hc + fi, 0, hc + fo, 0, edge); seg(hc - fi, 0, hc - fo, 0, edge);
+    if (r >= 2.6) {                                // heavier heads bristle all round
+      const dg = fo * 0.7, di = fi * 0.7;
+      seg(hc + di, -di, hc + dg, -dg, edge); seg(hc + di, di, hc + dg, dg, edge);
+      seg(hc - di, -di, hc - dg, -dg, edge); seg(hc - di, di, hc - dg, dg, edge);
+    }
     dot(-1.4, 0, trim);
   } else if (w.class === 'staff') {
     const h = at(len, 0);
@@ -324,12 +349,16 @@ function drawWeaponShape(g, w, gx, gy, ang, pal, opts) {
     dot(-1.4, 0, trim);
   }
   if (opts.smear) {
+    // a heavy head sweeps a wider, fatter arc — that trail is most of what sells
+    // the weight of the swing
     const dir = opts.smearDir || 1;
+    const heavy = w.head && w.head >= 5;
+    const rad = len - 1 + (w.head ? w.head * 0.25 : 0);
     g.globalAlpha = 0.45 * opts.smear;
     for (let a = 0.11; a <= 1.0; a += 0.11) {
-      P(g, Math.round(gx + Math.cos(ang - a * dir) * (len - 1)),
-           Math.round(gy + Math.sin(ang - a * dir) * (len - 1)),
-           (pal && pal.smear) || '#cfe8ff', 2, 2);
+      P(g, Math.round(gx + Math.cos(ang - a * dir) * rad),
+           Math.round(gy + Math.sin(ang - a * dir) * rad),
+           (pal && pal.smear) || '#cfe8ff', heavy ? 3 : 2, heavy ? 3 : 2);
     }
     g.globalAlpha = 1;
   }
@@ -554,7 +583,11 @@ function drawActorFrame(g, ax0, ay0, fx, fy, p, def) {
 }
 
 function bakeActor(def) {
-  const fw = 44, fh = 40, axr = 22, ayr = 34;
+  // Sized off the worst case a frame has to hold: a voidcaller staff overhead in
+  // the slam, and a carnage cleaver at the end of its follow-through. The anchor
+  // moves with the box, so growing it shifts nothing on screen — it only stops
+  // long hafts and heavy heads being sliced off at the frame edge.
+  const fw = 50, fh = 54, axr = 25, ayr = 40;
   const anims = def.kind === 'player' ? ANIM_SETS.player : ANIM_SETS.monster;
   const maxFrames = Math.max.apply(null, anims.map(function (a) { return a[1]; }));
   const [c, g] = mkc(fw * maxFrames, fh * anims.length * 8);

@@ -46,6 +46,12 @@ Weapons decide what your default attack *is*:
 - **Crossbows** — hard-hitting snap shots with recoil, then a reload once the
   magazine runs dry (the HUD shows bolts remaining)
 
+Axes and maces also carry a `head` — how much mass is hung on the end of the
+haft. The rarer, harder-hitting version of a class swings a visibly bigger bit
+or ball and drags a fatter arc behind it, so a Carnage Cleaver reads as heavy
+next to a Rusted Woodaxe rather than just being the same shape in another
+colour.
+
 ### Gear test menu
 
 Press `G` in-game for a menu listing every modular component — all helmets, body
