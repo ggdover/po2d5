@@ -2,16 +2,17 @@
 
 A dark isometric action RPG in the spirit of Path of Exile and Diablo, rendered
 in sharp Hyper Light Drifter–style pixel art. Everything — characters,
-animations, effects, tiles, props, UI — is procedurally baked into spritesheets
-at load time. No dependencies, no build step.
+animations, effects, tiles, props, UI, and every sound — is generated
+procedurally at load time. No art assets, no audio files.
+
+Written in Rust on the [Bevy](https://bevyengine.org) engine. The original
+vanilla-JS/canvas build is kept in `js/` + `index.html` as the reference the
+port is measured against (see **Parity** below).
 
 ## Run
 
-Open `index.html` in any browser (works from `file://`), or serve the folder:
-
 ```
-python3 -m http.server 8000
-# then visit http://localhost:8000
+cargo run --release
 ```
 
 ## Controls
@@ -84,9 +85,51 @@ Zombies, skeleton warriors, skeleton archers, cultist casters and gas bloaters
 out of the dark over time. Rare monsters have names, auras, far more life —
 and guaranteed gem drops.
 
-## Debug flags (URL query)
+## Debug flags
 
-- `?auto` — skip the title screen
-- `?demo` — self-playing demo (grants all gems, spawns packs, auto-fights)
-- `?demo&warp=30` — simulate 30 seconds instantly before rendering
-- `?sheets` — spritesheet inspector
+The JS build's `?query` flags, as command line arguments:
+
+- `--auto` — skip the title screen
+- `--demo` — self-playing demo (grants all gems, spawns packs, auto-fights)
+- `--demo --warp 30` — simulate 30 seconds instantly before rendering
+- `--sheets` — spritesheet inspector
+- `--shot out.png` — save a screenshot and quit (headless QA)
+
+## How it is put together
+
+| Module | What lives there |
+|--------|------------------|
+| `main.rs` | the Bevy app: window, camera, input gathering, systems, audio mixer |
+| `canvas.rs` | a CPU pixel canvas implementing the slice of the 2d context the game uses |
+| `sprites.rs` | every sprite, baked procedurally at boot |
+| `items.rs` | modular gear: stats *and* the pixel-art parameters it is drawn from |
+| `world.rs` | map generation, props, collision |
+| `skills.rs` | skill gems, projectiles, damage, ailments |
+| `entities.rs` | the player, monsters and their AI, XP, loot |
+| `gearmenu.rs` | the `G` test menu |
+| `game.rs` | the simulation step, isometric rendering, lighting and UI |
+| `sfx.rs` | the WebAudio graphs the JS patched live, rendered to PCM at boot |
+
+Bevy runs the show — window, event loop, input, state, asset and audio
+plumbing — while the frame itself is rasterised into a 480x270 buffer and handed
+to Bevy as a texture drawn by a single pixel-snapped sprite. Drawing on the CPU
+is what makes the port *exact*: canvas semantics the original leans on (the
+`lighter` light buffer, the `multiply` composite that lays it over the frame,
+`source-atop` tinting, nearest-neighbour rotation) come across unchanged instead
+of being approximated by a shader.
+
+## Parity
+
+The port is checked against the JS build by rendering both and diffing the
+pixels. Baked art is compared by running the same fixed layout through each:
+
+| Compared | Result |
+|----------|--------|
+| Player, zombie and skeleton sheets + explosion, frost nova, slam dust | 0 of 129,600 pixels differ |
+| A modular loadout (horned warhelm, crusader plate, carnage cleaver) | 0 differ |
+| Tiles, props, skill icons, item icons, gem sprites, projectiles, decals, orbs | 82 differ, all by 1/255 |
+| The lighting pass (light buffer + multiply composite) | 82% exact, rest within 1/255 |
+
+Everything that still differs is a semi-transparent pixel — a weapon's glow, a
+blade's trail — where the browser rounds its premultiplied 8-bit blend one step
+differently. Nothing is visible on screen.

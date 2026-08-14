@@ -1,0 +1,470 @@
+// ---------------------------------------------------------------------------
+// ASHEN EXILE — a dark isometric action RPG, on Bevy.
+//
+// main.rs wires the game into Bevy: the app, window and camera, the input
+// gathering, the fixed set of systems that step the simulation and blit the
+// finished 480x270 frame into a texture, and the audio mixer that plays the
+// sound effects the simulation queues up.
+//
+// Everything the player sees is procedurally baked at boot (see sprites.rs) and
+// drawn on a CPU canvas (canvas.rs) exactly the way the original JS build drew
+// on its 2d context, so the port is pixel-for-pixel the same game.
+// ---------------------------------------------------------------------------
+
+// The port keeps the JS build's shape on purpose: explicit `x < lo || x > hi`
+// culling reads the way the original does, and the blitters genuinely take a
+// source rect, a destination rect and a tint.
+#![allow(clippy::manual_range_contains)]
+#![allow(clippy::too_many_arguments)]
+
+mod canvas;
+mod entities;
+mod game;
+mod gearmenu;
+mod items;
+mod sfx;
+mod skills;
+mod sprites;
+mod state;
+mod util;
+mod world;
+
+use bevy::asset::RenderAssetUsages;
+use bevy::audio::{AudioSource, GlobalVolume, Volume};
+use bevy::core_pipeline::tonemapping::{DebandDither, Tonemapping};
+use bevy::image::ImagePlugin;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+use bevy::window::{CursorOptions, PrimaryWindow, WindowResolution};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::game::{Input as GameInput, Renderer};
+use crate::gearmenu::GearMenu;
+use crate::sfx::{SfxId, SFX_IDS};
+use crate::sprites::Sheets;
+use crate::state::{Game, GameState};
+use crate::util::{w2sx, w2sy, VIEW_H, VIEW_W};
+
+// --- command line (the JS build's ?query flags) ------------------------------
+
+#[derive(Resource, Clone, Default)]
+struct Flags {
+    auto: bool,
+    demo: bool,
+    sheets: bool,
+    warp: u32,
+    shot: Option<String>,
+}
+
+fn parse_flags() -> Flags {
+    let mut f = Flags::default();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].trim_start_matches("--").to_string();
+        let (key, inline) = match a.split_once('=') {
+            Some((k, v)) => (k.to_string(), Some(v.to_string())),
+            None => (a, None),
+        };
+        let next_value = |i: &mut usize| -> Option<String> {
+            if let Some(v) = inline.clone() {
+                return Some(v);
+            }
+            if *i + 1 < args.len() && !args[*i + 1].starts_with("--") {
+                *i += 1;
+                return Some(args[*i].clone());
+            }
+            None
+        };
+        match key.as_str() {
+            "auto" => f.auto = true,
+            "demo" => f.demo = true,
+            "sheets" => f.sheets = true,
+            "warp" => f.warp = next_value(&mut i).and_then(|v| v.parse().ok()).unwrap_or(0),
+            "shot" => f.shot = next_value(&mut i),
+            _ => {}
+        }
+        i += 1;
+    }
+    f
+}
+
+// --- resources ---------------------------------------------------------------
+
+#[derive(Resource)]
+struct Frame(Handle<Image>);
+
+#[derive(Resource)]
+struct GameRes(Game);
+
+#[derive(Resource)]
+struct SheetsRes(Sheets);
+
+#[derive(Resource)]
+struct RendererRes(Renderer);
+
+#[derive(Resource, Default)]
+struct MenuRes(GearMenu);
+
+#[derive(Resource, Default)]
+struct InputRes(GameInput);
+
+#[derive(Resource)]
+struct Sounds {
+    fx: HashMap<u8, Handle<AudioSource>>,
+    ambient: Handle<AudioSource>,
+    started: bool,
+}
+
+#[derive(Component)]
+struct ScreenSprite;
+
+#[derive(Component)]
+struct AmbientLoop;
+
+/// Mirrors `Game::state` so systems can be scheduled on it the Bevy way.
+#[derive(States, Debug, Clone, PartialEq, Eq, Hash, Default)]
+enum AppState {
+    #[default]
+    Title,
+    Play,
+    Dead,
+}
+
+fn main() {
+    let flags = parse_flags();
+    App::new()
+        .add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "ASHEN EXILE".into(),
+                        resolution: WindowResolution::new(VIEW_W as u32 * 2, VIEW_H as u32 * 2),
+                        ..default()
+                    }),
+                    primary_cursor_options: Some(CursorOptions {
+                        visible: false,
+                        ..default()
+                    }),
+                    ..default()
+                })
+                .set(ImagePlugin::default_nearest()),
+        )
+        .insert_resource(ClearColor(Color::srgb_u8(5, 4, 9)))
+        .insert_resource(GlobalVolume {
+            volume: Volume::Linear(crate::sfx::MASTER),
+        })
+        .insert_resource(flags)
+        .init_resource::<MenuRes>()
+        .init_resource::<InputRes>()
+        .init_state::<AppState>()
+        .add_systems(Startup, setup)
+        .add_systems(
+            Update,
+            (
+                gather_input,
+                step_game,
+                present,
+                play_queued_sfx,
+                sync_state,
+                screenshot_and_exit,
+            )
+                .chain(),
+        )
+        .run();
+}
+
+fn setup(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut sounds: ResMut<Assets<AudioSource>>,
+    flags: Res<Flags>,
+) {
+    // --- bake every sprite, then build the world ---
+    let mut sheets = Sheets::build(&crate::skills::gem_colors());
+    let mut g = game::new_game(&sheets, flags.demo);
+    game::boot_world(&mut g);
+    if flags.auto || flags.demo {
+        game::start_run(&mut g, &mut sheets);
+    }
+
+    // --- ?warp=N: simulate N seconds instantly, for headless QA ---
+    if flags.warp > 0 && g.state == GameState::Play {
+        let mut input = GameInput::default();
+        let steps = flags.warp * 60;
+        for _ in 0..steps {
+            if g.state != GameState::Play {
+                break;
+            }
+            if g.demo {
+                game::demo_drive(&mut g, &mut input);
+            }
+            game::update(&mut g, &input, 1.0 / 60.0, &sheets);
+        }
+    }
+
+    // --- the frame buffer the game draws into, as a texture ---
+    let img = Image::new(
+        Extent3d {
+            width: VIEW_W as u32,
+            height: VIEW_H as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        vec![0u8; (VIEW_W * VIEW_H * 4) as usize],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    let handle = images.add(img);
+
+    commands.spawn((
+        Camera2d,
+        Tonemapping::None,
+        DebandDither::Disabled,
+        Msaa::Off,
+    ));
+    commands.spawn((
+        Sprite {
+            image: handle.clone(),
+            custom_size: Some(Vec2::new(VIEW_W as f32 * 2.0, VIEW_H as f32 * 2.0)),
+            ..default()
+        },
+        ScreenSprite,
+    ));
+
+    // --- synthesised audio ---
+    let mut fx = HashMap::new();
+    for id in SFX_IDS {
+        let bytes: Arc<[u8]> = sfx::bake(id).into();
+        fx.insert(id as u8, sounds.add(AudioSource { bytes }));
+    }
+    let ambient_bytes: Arc<[u8]> = sfx::bake_ambient().into();
+    commands.insert_resource(Sounds {
+        fx,
+        ambient: sounds.add(AudioSource {
+            bytes: ambient_bytes,
+        }),
+        started: false,
+    });
+
+    commands.insert_resource(Frame(handle));
+    commands.insert_resource(SheetsRes(sheets));
+    commands.insert_resource(GameRes(g));
+    commands.insert_resource(RendererRes(Renderer::new()));
+}
+
+/// Translate Bevy input into the flat key/mouse state the game logic reads,
+/// mapping the cursor from window pixels into the 480x270 view.
+fn gather_input(
+    mut input: ResMut<InputRes>,
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Res<ButtonInput<MouseButton>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    sprite: Query<&Sprite, With<ScreenSprite>>,
+) {
+    let i = &mut input.0;
+    i.up = keys.pressed(KeyCode::KeyW);
+    i.down = keys.pressed(KeyCode::KeyS);
+    i.left = keys.pressed(KeyCode::KeyA);
+    i.right = keys.pressed(KeyCode::KeyD);
+    i.space = keys.pressed(KeyCode::Space);
+    let slot_codes = [
+        KeyCode::KeyQ,
+        KeyCode::KeyE,
+        KeyCode::KeyR,
+        KeyCode::KeyF,
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+    ];
+    for (n, code) in slot_codes.into_iter().enumerate() {
+        i.slot_keys[n] = keys.pressed(code);
+    }
+    i.g = keys.just_pressed(KeyCode::KeyG);
+    i.esc = keys.just_pressed(KeyCode::Escape);
+    i.enter = keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter);
+    i.m = keys.just_pressed(KeyCode::KeyM);
+
+    let mb = [MouseButton::Left, MouseButton::Middle, MouseButton::Right];
+    for (n, b) in mb.into_iter().enumerate() {
+        let pressed = buttons.pressed(b);
+        if !pressed {
+            i.swallow[n] = false;
+        }
+        i.mb[n] = pressed && !i.swallow[n];
+        i.click[n] = buttons.just_pressed(b);
+    }
+
+    let scale = sprite
+        .iter()
+        .next()
+        .and_then(|s| s.custom_size)
+        .map(|s| s.x / VIEW_W as f32)
+        .unwrap_or(1.0)
+        .max(1.0);
+    if let Ok(w) = windows.single() {
+        if let Some(pos) = w.cursor_position() {
+            let cx = w.width() / 2.0;
+            let cy = w.height() / 2.0;
+            i.mx = (pos.x - cx) / scale + VIEW_W as f32 / 2.0;
+            i.my = (pos.y - cy) / scale + VIEW_H as f32 / 2.0;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn step_game(
+    time: Res<Time>,
+    flags: Res<Flags>,
+    mut input: ResMut<InputRes>,
+    mut game: ResMut<GameRes>,
+    mut sheets: ResMut<SheetsRes>,
+    mut renderer: ResMut<RendererRes>,
+    mut menu: ResMut<MenuRes>,
+    mut volume: ResMut<GlobalVolume>,
+    mut sounds: ResMut<Sounds>,
+    mut commands: Commands,
+) {
+    let dt = time.delta_secs().min(0.05);
+    let g = &mut game.0;
+    let i = &mut input.0;
+    g.shx = 0.0;
+    g.shy = 0.0;
+
+    if flags.sheets {
+        game::draw_sheet_debug(&mut renderer.0, g, &sheets.0);
+        g.time += dt;
+        return;
+    }
+
+    // --- window-level input the JS handled in its keydown/mousedown hooks ---
+    if i.g {
+        gearmenu::toggle(&mut menu.0, g);
+        if menu.0.open {
+            i.clear_held();
+        }
+    } else if i.esc && menu.0.open {
+        menu.0.open = false;
+    } else if !menu.0.open {
+        if i.enter && g.state == GameState::Dead {
+            game::start_run(g, &mut sheets.0);
+        }
+        if i.m {
+            g.muted = !g.muted;
+            volume.volume = Volume::Linear(if g.muted { 0.0 } else { crate::sfx::MASTER });
+            g.msg(
+                if g.muted { "MUTED" } else { "SOUND ON" },
+                util::hex("#c8b98a"),
+            );
+        }
+    }
+    if i.click[0] {
+        if menu.0.open {
+            let (mx, my) = (i.mx, i.my);
+            gearmenu::click(&mut menu.0, g, mx, my);
+            i.spend(0);
+        } else if g.state == GameState::Title {
+            // startGame(): kick the audio context off, then roll a fresh run
+            if !sounds.started {
+                sounds.started = true;
+                commands.spawn((
+                    AudioPlayer(sounds.ambient.clone()),
+                    PlaybackSettings::LOOP,
+                    AmbientLoop,
+                ));
+            }
+            game::start_run(g, &mut sheets.0);
+            i.spend(0);
+        }
+    }
+
+    if flags.demo && g.state == GameState::Play {
+        game::demo_drive(g, i);
+    }
+
+    match g.state {
+        GameState::Play => {
+            if !menu.0.open {
+                game::update(g, i, dt, &sheets.0); // the menu freezes the world
+            }
+        }
+        GameState::Dead => g.time += dt,
+        GameState::Title => {
+            // title: slow ambient pan over the world
+            g.time += dt;
+            g.cam.x = w2sx(g.player.x, g.player.y) + (g.time * 0.1).sin() * 40.0;
+            g.cam.y = w2sy(g.player.x, g.player.y) + (g.time * 0.13).cos() * 20.0;
+        }
+    }
+
+    game::render(&mut renderer.0, g, &mut sheets.0, &mut menu.0, i);
+}
+
+/// Upload the finished frame and keep the sprite at an integer pixel scale.
+fn present(
+    frame: Res<Frame>,
+    renderer: Res<RendererRes>,
+    mut images: ResMut<Assets<Image>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut sprite: Query<&mut Sprite, With<ScreenSprite>>,
+) {
+    if let Some(img) = images.get_mut(&frame.0) {
+        if let Some(data) = img.data.as_mut() {
+            data.copy_from_slice(&renderer.0.frame.px);
+        }
+    }
+    if let (Ok(w), Ok(mut s)) = (windows.single(), sprite.single_mut()) {
+        let scale = (w.width() / VIEW_W as f32)
+            .min(w.height() / VIEW_H as f32)
+            .floor()
+            .max(1.0);
+        s.custom_size = Some(Vec2::new(VIEW_W as f32 * scale, VIEW_H as f32 * scale));
+    }
+}
+
+/// Play whatever the simulation asked for this frame.
+fn play_queued_sfx(mut game: ResMut<GameRes>, sounds: Res<Sounds>, mut commands: Commands) {
+    let queue: Vec<SfxId> = game.0.sfx_queue.drain(..).collect();
+    for id in queue {
+        if let Some(h) = sounds.fx.get(&(id as u8)) {
+            commands.spawn((AudioPlayer(h.clone()), PlaybackSettings::DESPAWN));
+        }
+    }
+}
+
+fn sync_state(
+    game: Res<GameRes>,
+    cur: Res<State<AppState>>,
+    mut next: ResMut<NextState<AppState>>,
+) {
+    let want = match game.0.state {
+        GameState::Title => AppState::Title,
+        GameState::Play => AppState::Play,
+        GameState::Dead => AppState::Dead,
+    };
+    if *cur.get() != want {
+        next.set(want);
+    }
+}
+
+/// `--shot out.png` renders a few frames, saves one and quits — headless QA.
+fn screenshot_and_exit(
+    flags: Res<Flags>,
+    mut frames: Local<u32>,
+    mut commands: Commands,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(path) = flags.shot.clone() else {
+        return;
+    };
+    *frames += 1;
+    if *frames == 30 {
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(path));
+    } else if *frames > 34 {
+        exit.write(AppExit::Success);
+    }
+}
