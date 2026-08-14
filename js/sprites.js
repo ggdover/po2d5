@@ -243,12 +243,26 @@ function drawWeaponShape(g, w, gx, gy, ang, pal, opts) {
     const cant = Math.max(0.55 * headOn, 0.42 * (1 - draw)) * (opts.skew || 1);
     const ux = Math.sin(cant), uy = -Math.cos(cant);
     const string = w.steel || '#c8c8b8';
+    // How far each limb bellies forward of the straight line from grip to tip.
+    // A braced bow carries a lot of it, and the draw pulls it out of them — that
+    // flattening against the string is the limbs visibly taking the load, so the
+    // value at full draw is left where it was.
+    const camber = 0.9 + 2.2 * (1 - draw);
     const tips = [];
     for (const s of [-1, 1]) {
       const tx2 = gx - ca * back + ux * R * s, ty2 = gy - sa * back + uy * R * s;
-      const mx = gx - ca * 0.4 + ux * R * 0.6 * s, my = gy - sa * 0.4 + uy * R * 0.6 * s;
-      pline(g, gx, gy, mx, my, wood, 1);         // limb curves back from the grip
-      pline(g, mx, my, tx2, ty2, wood, 1);
+      // quadratic bowed off the chord by `camber`, walked in a few steps so the
+      // limb draws as an arc rather than the two straight runs it used to be
+      const cpx = gx + (tx2 - gx) * 0.5 + ca * camber * 2;
+      const cpy = gy + (ty2 - gy) * 0.5 + sa * camber * 2;
+      let lx = gx, ly = gy;
+      for (let k = 1; k <= 4; k++) {
+        const t = k / 4, it = 1 - t;
+        const qx = it * it * gx + 2 * it * t * cpx + t * t * tx2;
+        const qy = it * it * gy + 2 * it * t * cpy + t * t * ty2;
+        pline(g, lx, ly, qx, qy, wood, 1);
+        lx = qx; ly = qy;
+      }
       tips.push([tx2, ty2]);
     }
     const nock = [gx - ca * (back + draw * 4.8), gy - sa * (back + draw * 4.8)];
