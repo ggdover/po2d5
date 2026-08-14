@@ -99,6 +99,7 @@ pub fn new_game(sheets: &Sheets, demo: bool) -> Game {
         next_monster_id: 0,
         demo,
         demo_next: 0.0,
+        start_eq: None,
         sfx_queue: Vec::new(),
         muted: false,
     }
@@ -128,6 +129,10 @@ pub fn start_run(game: &mut Game, sheets: &mut Sheets) {
     game.time = 0.0;
     game.world = gen_world(&mut game.rng, sheets);
     game.player = new_player();
+    if let Some(eq) = game.start_eq {
+        game.player.eq = eq;
+        recalc_eq(&mut game.player);
+    }
     sheets.ensure_player_sheet(&game.player.eq);
     let pool = gem_drop_pool();
     let start = *game.rng.pick(&pool);

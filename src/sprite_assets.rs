@@ -1,0 +1,614 @@
+// ---------------------------------------------------------------------------
+// sprite_assets.rs — the bridge between the procedural bakers and the pixel-art
+// editor in tools/sprite-editor.
+//
+// Every drawable in the game is enumerated here under a stable name, so it can
+// be written out as a PNG, edited, and read back in at boot.
+//
+//   --export-sprites [--pack NAME]
+//       bakes everything and writes assets/sprites/<pack>/*.png plus a
+//       manifest.json describing frame sizes, anchors and animations.
+//
+//   at boot
+//       the active pack (assets/sprites/active, or --pack NAME) is loaded and
+//       each PNG replaces the baked art of the same name — including player
+//       sheets, which are baked per gear loadout and so are named per loadout.
+//
+// Packs are whole, self-contained copies of the game's art, which is what makes
+// keeping several versions around and switching between them cheap.
+// ---------------------------------------------------------------------------
+
+use crate::canvas::Canvas;
+use crate::items::{item, Equipment, ItemId};
+use crate::skills::{gem, GEM_ORDER};
+use crate::sprites::{Anim, AnimId, PropKind, Sheet, Sheets, PROP_KINDS};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+pub const SPRITE_ROOT: &str = "assets/sprites";
+/// The pack `--export-sprites` writes by default: pristine, procedurally baked
+/// art, and the thing every other pack is diffed against.
+pub const BASE_PACK: &str = "base";
+
+// ---------------------------------------------------------------------------
+// what an editable asset looks like
+// ---------------------------------------------------------------------------
+
+pub enum SlotKindMeta {
+    /// An animated sheet: a grid of `fw` x `fh` frames, `dirs` rows per anim.
+    Sheet {
+        fw: i32,
+        fh: i32,
+        ax: f32,
+        ay: f32,
+        dirs: usize,
+        anims: Vec<(&'static str, Anim)>,
+    },
+    /// A single image drawn from an anchor point.
+    Static { ax: f32, ay: f32 },
+}
+
+pub struct Slot<'a> {
+    pub name: String,
+    pub category: &'static str,
+    pub meta: SlotKindMeta,
+    pub img: &'a mut Canvas,
+}
+
+fn sheet_meta(s: &Sheet) -> SlotKindMeta {
+    SlotKindMeta::Sheet {
+        fw: s.fw,
+        fh: s.fh,
+        ax: s.ax,
+        ay: s.ay,
+        dirs: s.dirs,
+        anims: s.anims.iter().map(|(id, a)| (id.name(), *a)).collect(),
+    }
+}
+
+fn prop_slug(k: PropKind) -> &'static str {
+    match k {
+        PropKind::Pillar => "pillar",
+        PropKind::PillarBroken => "pillar_broken",
+        PropKind::Rock => "rock",
+        PropKind::Bones => "bones",
+        PropKind::Grave => "grave",
+        PropKind::Tree => "tree",
+        PropKind::Shroom => "shroom",
+        PropKind::Torch => "torch",
+    }
+}
+
+const FX_SLUGS: [(u8, &str); 9] = [
+    (0, "explosion"),
+    (1, "explosion_big"),
+    (2, "frostnova"),
+    (3, "slamdust"),
+    (4, "spark"),
+    (5, "frostspark"),
+    (6, "shockspark"),
+    (7, "blood"),
+    (8, "flame"),
+];
+
+const PROJ_SLUGS: [(u8, &str); 6] = [
+    (0, "fireball"),
+    (1, "frostbolt"),
+    (2, "knife"),
+    (3, "arrow"),
+    (4, "bolt"),
+    (5, "cultbolt"),
+];
+
+/// The player's sheet is baked per gear combination, so it is named per gear
+/// combination too — the starter kit keeps the short name.
+pub fn player_slot_name(eq: &Equipment) -> String {
+    if *eq == Equipment::starter() {
+        "actor_player".to_string()
+    } else {
+        format!(
+            "actor_player__{}__{}__{}",
+            item(eq.helm).id,
+            item(eq.body).id,
+            item(eq.weapon).id
+        )
+    }
+}
+
+/// Every editable image in the game except the player sheets, which need the
+/// loadout to name themselves and are handled alongside.
+pub fn slots(s: &mut Sheets) -> Vec<Slot<'_>> {
+    let mut v: Vec<Slot> = Vec::new();
+
+    for (name, sh) in [
+        ("actor_zombie", &mut s.zombie),
+        ("actor_skeleton", &mut s.skeleton),
+        ("actor_archer", &mut s.archer),
+        ("actor_cultist", &mut s.cultist),
+        ("actor_bloater", &mut s.bloater),
+    ] {
+        let meta = sheet_meta(sh);
+        v.push(Slot {
+            name: name.into(),
+            category: "actors",
+            meta,
+            img: &mut sh.img,
+        });
+    }
+
+    for (key, sh) in s.fx.iter_mut() {
+        let slug = FX_SLUGS
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, s)| *s)
+            .unwrap_or("unknown");
+        let meta = sheet_meta(sh);
+        v.push(Slot {
+            name: format!("fx_{slug}"),
+            category: "effects",
+            meta,
+            img: &mut sh.img,
+        });
+    }
+
+    for (key, sh) in s.proj.iter_mut() {
+        let slug = PROJ_SLUGS
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, s)| *s)
+            .unwrap_or("unknown");
+        let meta = sheet_meta(sh);
+        v.push(Slot {
+            name: format!("proj_{slug}"),
+            category: "projectiles",
+            meta,
+            img: &mut sh.img,
+        });
+    }
+
+    for (i, d) in s.decals_crack.iter_mut().enumerate() {
+        let meta = SlotKindMeta::Static { ax: d.ax, ay: d.ay };
+        v.push(Slot {
+            name: format!("decal_crack_{i}"),
+            category: "decals",
+            meta,
+            img: &mut d.img,
+        });
+    }
+    {
+        let meta = SlotKindMeta::Static {
+            ax: s.decals_scorch.ax,
+            ay: s.decals_scorch.ay,
+        };
+        v.push(Slot {
+            name: "decal_scorch".into(),
+            category: "decals",
+            meta,
+            img: &mut s.decals_scorch.img,
+        });
+    }
+    for (i, d) in s.decals_blood.iter_mut().enumerate() {
+        let meta = SlotKindMeta::Static { ax: d.ax, ay: d.ay };
+        v.push(Slot {
+            name: format!("decal_blood_{i}"),
+            category: "decals",
+            meta,
+            img: &mut d.img,
+        });
+    }
+
+    for (i, t) in s.tiles.iter_mut().enumerate() {
+        v.push(Slot {
+            name: format!("tile_{i}"),
+            category: "environment",
+            meta: SlotKindMeta::Static { ax: 16.0, ay: 0.0 },
+            img: t,
+        });
+    }
+    for (i, p) in s.props.iter_mut().enumerate() {
+        let meta = SlotKindMeta::Static {
+            ax: p.art.ax,
+            ay: p.art.ay,
+        };
+        v.push(Slot {
+            name: format!("prop_{}", prop_slug(PROP_KINDS[i])),
+            category: "environment",
+            meta,
+            img: &mut p.art.img,
+        });
+    }
+
+    for (id, c) in s.icons.iter_mut() {
+        v.push(Slot {
+            name: format!("icon_{id}"),
+            category: "icons",
+            meta: SlotKindMeta::Static { ax: 0.0, ay: 0.0 },
+            img: c,
+        });
+    }
+
+    for (i, sh) in s.gems.iter_mut().enumerate() {
+        let meta = sheet_meta(sh);
+        v.push(Slot {
+            name: format!("gem_{}", gem(GEM_ORDER[i]).key),
+            category: "pickups",
+            meta,
+            img: &mut sh.img,
+        });
+    }
+    {
+        let meta = SlotKindMeta::Static {
+            ax: s.orb_hp.ax,
+            ay: s.orb_hp.ay,
+        };
+        v.push(Slot {
+            name: "orb_hp".into(),
+            category: "pickups",
+            meta,
+            img: &mut s.orb_hp.img,
+        });
+    }
+    {
+        let meta = SlotKindMeta::Static {
+            ax: s.orb_mp.ax,
+            ay: s.orb_mp.ay,
+        };
+        v.push(Slot {
+            name: "orb_mp".into(),
+            category: "pickups",
+            meta,
+            img: &mut s.orb_mp.img,
+        });
+    }
+
+    for (i, a) in s.item_icons.iter_mut().enumerate() {
+        let meta = SlotKindMeta::Static { ax: a.ax, ay: a.ay };
+        v.push(Slot {
+            name: format!("item_{}", crate::items::items()[i].id),
+            category: "items",
+            meta,
+            img: &mut a.img,
+        });
+    }
+
+    v
+}
+
+// ---------------------------------------------------------------------------
+// PNG i/o
+// ---------------------------------------------------------------------------
+
+pub fn write_png(c: &Canvas, path: &Path) -> Result<(), String> {
+    let buf: image::RgbaImage = image::ImageBuffer::from_raw(c.w as u32, c.h as u32, c.px.clone())
+        .ok_or_else(|| "bad image buffer".to_string())?;
+    buf.save(path).map_err(|e| e.to_string())
+}
+
+pub fn read_png(path: &Path) -> Result<Canvas, String> {
+    let img = image::open(path).map_err(|e| e.to_string())?.to_rgba8();
+    let mut c = Canvas::new(img.width() as i32, img.height() as i32);
+    c.px.copy_from_slice(img.as_raw());
+    Ok(c)
+}
+
+// ---------------------------------------------------------------------------
+// packs
+// ---------------------------------------------------------------------------
+
+pub fn pack_dir(pack: &str) -> PathBuf {
+    Path::new(SPRITE_ROOT).join(pack)
+}
+
+fn active_marker() -> PathBuf {
+    Path::new(SPRITE_ROOT).join("active")
+}
+
+/// The pack the game loads when no `--pack` is given.
+pub fn active_pack() -> Option<String> {
+    let name = std::fs::read_to_string(active_marker()).ok()?;
+    let name = name.trim().to_string();
+    if name.is_empty() || !pack_dir(&name).is_dir() {
+        return None;
+    }
+    Some(name)
+}
+
+fn json_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn num(v: f32) -> String {
+    if v == v.trunc() {
+        format!("{}", v as i64)
+    } else {
+        format!("{v}")
+    }
+}
+
+/// Bake everything and write it out as an editable pack.
+pub fn export_pack(
+    sheets: &mut Sheets,
+    pack: &str,
+    loadouts: &[Equipment],
+) -> Result<usize, String> {
+    let dir = pack_dir(pack);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+    let mut entries: Vec<String> = Vec::new();
+    let mut count = 0usize;
+
+    // the player sheets first, so they head the actor list in the editor
+    for eq in loadouts {
+        sheets.ensure_player_sheet(eq);
+        let name = player_slot_name(eq);
+        let sh = sheets.player(eq);
+        write_png(&sh.img, &dir.join(format!("{name}.png")))?;
+        entries.push(entry_json(
+            &name,
+            "actors",
+            sh.img.w,
+            sh.img.h,
+            &sheet_meta(sh),
+            Some(eq),
+        ));
+        count += 1;
+    }
+
+    // stable order, so the editor's list does not shuffle between exports
+    let mut rest = slots(sheets);
+    rest.sort_by(|a, b| {
+        cat_rank(a.category)
+            .cmp(&cat_rank(b.category))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    for slot in rest {
+        write_png(slot.img, &dir.join(format!("{}.png", slot.name)))?;
+        entries.push(entry_json(
+            &slot.name,
+            slot.category,
+            slot.img.w,
+            slot.img.h,
+            &slot.meta,
+            None,
+        ));
+        count += 1;
+    }
+
+    let manifest = format!(
+        "{{\n  \"version\": 2,\n  \"pack\": \"{}\",\n  \"entries\": [\n    {}\n  ]\n}}\n",
+        json_escape(pack),
+        entries.join(",\n    ")
+    );
+    std::fs::write(dir.join("manifest.json"), manifest).map_err(|e| e.to_string())?;
+    Ok(count)
+}
+
+/// The order categories appear in, in the editor's sprite list.
+fn cat_rank(c: &str) -> usize {
+    [
+        "actors",
+        "effects",
+        "projectiles",
+        "decals",
+        "environment",
+        "icons",
+        "pickups",
+        "items",
+    ]
+    .iter()
+    .position(|x| *x == c)
+    .unwrap_or(99)
+}
+
+fn entry_json(
+    name: &str,
+    category: &str,
+    w: i32,
+    h: i32,
+    meta: &SlotKindMeta,
+    eq: Option<&Equipment>,
+) -> String {
+    let mut s = format!(
+        r#"{{"name":"{}","category":"{}","w":{},"h":{}"#,
+        json_escape(name),
+        category,
+        w,
+        h
+    );
+    match meta {
+        SlotKindMeta::Sheet {
+            fw,
+            fh,
+            ax,
+            ay,
+            dirs,
+            anims,
+        } => {
+            let anims = anims
+                .iter()
+                .map(|(id, a)| {
+                    format!(
+                        r#"{{"id":"{}","row":{},"frames":{},"fps":{},"looping":{}}}"#,
+                        id,
+                        a.row,
+                        a.frames,
+                        num(a.fps),
+                        a.looping
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            s.push_str(&format!(
+                r#","kind":"sheet","fw":{},"fh":{},"ax":{},"ay":{},"dirs":{},"anims":[{}]"#,
+                fw,
+                fh,
+                num(*ax),
+                num(*ay),
+                dirs,
+                anims
+            ));
+        }
+        SlotKindMeta::Static { ax, ay } => {
+            s.push_str(&format!(
+                r#","kind":"static","ax":{},"ay":{}"#,
+                num(*ax),
+                num(*ay)
+            ));
+        }
+    }
+    if let Some(eq) = eq {
+        s.push_str(&format!(
+            r#","loadout":{{"helm":"{}","body":"{}","weapon":"{}"}}"#,
+            item(eq.helm).id,
+            item(eq.body).id,
+            item(eq.weapon).id
+        ));
+    }
+    s.push('}');
+    s
+}
+
+/// Every PNG in a pack, keyed by asset name.
+#[derive(Default)]
+pub struct Overrides {
+    pub images: HashMap<String, Canvas>,
+}
+
+pub fn load_pack(pack: &str) -> Overrides {
+    let dir = pack_dir(pack);
+    let mut images = HashMap::new();
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        eprintln!("sprite pack '{pack}' not found in {SPRITE_ROOT}/ — using baked art");
+        return Overrides::default();
+    };
+    for e in rd.flatten() {
+        let path = e.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("png") {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        match read_png(&path) {
+            Ok(c) => {
+                images.insert(stem.to_string(), c);
+            }
+            Err(e) => eprintln!("sprite pack '{pack}': {}: {e}", path.display()),
+        }
+    }
+    Overrides { images }
+}
+
+/// Swap edited art in over the baked art. Sizes must match — an image of the
+/// wrong size is skipped with a warning rather than corrupting the atlas maths.
+pub fn apply_overrides(sheets: &mut Sheets, ov: &Overrides) -> usize {
+    let mut n = 0;
+    for slot in slots(sheets) {
+        let Some(src) = ov.images.get(&slot.name) else {
+            continue;
+        };
+        if !replace(slot.img, src, &slot.name) {
+            continue;
+        }
+        n += 1;
+    }
+    n
+}
+
+pub fn replace(dst: &mut Canvas, src: &Canvas, name: &str) -> bool {
+    if src.w != dst.w || src.h != dst.h {
+        eprintln!(
+            "sprite override '{name}': {}x{} does not match the baked {}x{}, skipped",
+            src.w, src.h, dst.w, dst.h
+        );
+        return false;
+    }
+    dst.px.copy_from_slice(&src.px);
+    true
+}
+
+/// Parse `--loadout helm_iron,body_plate,axe_reaver`.
+pub fn parse_loadout(spec: &str) -> Option<Equipment> {
+    let mut eq = Equipment::starter();
+    for part in spec.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let id: ItemId = crate::items::items().iter().position(|it| it.id == part)?;
+        eq.set(item(id).slot, id);
+    }
+    Some(eq)
+}
+
+/// Every loadout that has art in a pack, so a re-export can refresh them all.
+pub fn loadouts_in_pack(pack: &str) -> Vec<Equipment> {
+    let mut out = vec![Equipment::starter()];
+    let Ok(rd) = std::fs::read_dir(pack_dir(pack)) else {
+        return out;
+    };
+    for e in rd.flatten() {
+        let path = e.path();
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let Some(rest) = stem.strip_prefix("actor_player__") else {
+            continue;
+        };
+        let parts: Vec<&str> = rest.split("__").collect();
+        if parts.len() != 3 {
+            continue;
+        }
+        if let Some(eq) = parse_loadout(&parts.join(",")) {
+            if !out.contains(&eq) {
+                out.push(eq);
+            }
+        }
+    }
+    out
+}
+
+/// Re-bake the cached player sheets so a freshly loaded pack applies to them,
+/// and report whether the pack carried art for this loadout.
+pub fn refresh_player_sheets(sheets: &mut Sheets, eq: &Equipment) -> usize {
+    let keys: Vec<_> = sheets.player_sheets.keys().copied().collect();
+    for k in keys {
+        sheets.player_sheets.remove(&k);
+    }
+    sheets.ensure_player_sheet(eq);
+    usize::from(sheets.overrides.images.contains_key(&player_slot_name(eq)))
+}
+
+/// A player sheet just came out of the baker — if the active pack has art for
+/// this loadout, swap it in.
+pub fn apply_player_override(sheet: &mut Sheet, eq: &Equipment, ov: &Overrides) {
+    let name = player_slot_name(eq);
+    if let Some(src) = ov.images.get(&name) {
+        replace(&mut sheet.img, src, &name);
+    }
+}
+
+/// Used by `--export-sprites` to report what it wrote.
+pub fn describe_pack(pack: &str, count: usize) -> String {
+    format!(
+        "exported {count} sprites to {}/ (manifest.json alongside)",
+        pack_dir(pack).display()
+    )
+}
+
+/// Names of the animations a sheet carries, for the manifest.
+impl AnimId {
+    pub fn name(self) -> &'static str {
+        match self {
+            AnimId::Idle => "idle",
+            AnimId::Run => "run",
+            AnimId::Melee => "melee",
+            AnimId::Cast => "cast",
+            AnimId::Slam => "slam",
+            AnimId::Dash => "dash",
+            AnimId::Reload => "reload",
+            AnimId::Attack => "attack",
+            AnimId::A => "a",
+        }
+    }
+}

@@ -24,6 +24,7 @@ mod gearmenu;
 mod items;
 mod sfx;
 mod skills;
+mod sprite_assets;
 mod sprites;
 mod state;
 mod util;
@@ -56,6 +57,12 @@ struct Flags {
     sheets: bool,
     warp: u32,
     shot: Option<String>,
+    /// write every sprite out as an editable PNG pack, then exit
+    export_sprites: bool,
+    /// which art pack to load (or write); defaults to assets/sprites/active
+    pack: Option<String>,
+    /// start wearing this gear, e.g. `helm_iron,body_plate,axe_reaver`
+    loadout: Option<String>,
 }
 
 fn parse_flags() -> Flags {
@@ -84,6 +91,9 @@ fn parse_flags() -> Flags {
             "sheets" => f.sheets = true,
             "warp" => f.warp = next_value(&mut i).and_then(|v| v.parse().ok()).unwrap_or(0),
             "shot" => f.shot = next_value(&mut i),
+            "export-sprites" => f.export_sprites = true,
+            "pack" => f.pack = next_value(&mut i),
+            "loadout" => f.loadout = next_value(&mut i),
             _ => {}
         }
         i += 1;
@@ -135,6 +145,10 @@ enum AppState {
 
 fn main() {
     let flags = parse_flags();
+    if flags.export_sprites {
+        export_sprites(&flags);
+        return;
+    }
     App::new()
         .add_plugins(
             DefaultPlugins
@@ -176,15 +190,62 @@ fn main() {
         .run();
 }
 
+/// `--export-sprites` — bake everything and write it out as an editable pack,
+/// without opening a window. The pack it writes is the one the editor loads.
+fn export_sprites(flags: &Flags) {
+    let pack = flags
+        .pack
+        .clone()
+        .unwrap_or_else(|| sprite_assets::BASE_PACK.to_string());
+    let mut sheets = Sheets::build(&crate::skills::gem_colors());
+    // refresh every player loadout the pack already carries, plus any that was
+    // asked for on the command line
+    let mut loadouts = sprite_assets::loadouts_in_pack(&pack);
+    if let Some(spec) = &flags.loadout {
+        match sprite_assets::parse_loadout(spec) {
+            Some(eq) if !loadouts.contains(&eq) => loadouts.push(eq),
+            Some(_) => {}
+            None => eprintln!("--loadout: unknown item in '{spec}', ignoring"),
+        }
+    }
+    match sprite_assets::export_pack(&mut sheets, &pack, &loadouts) {
+        Ok(n) => println!("{}", sprite_assets::describe_pack(&pack, n)),
+        Err(e) => {
+            eprintln!("export failed: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn setup(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     mut sounds: ResMut<Assets<AudioSource>>,
     flags: Res<Flags>,
 ) {
-    // --- bake every sprite, then build the world ---
+    // --- bake every sprite, swap in any edited art, then build the world ---
     let mut sheets = Sheets::build(&crate::skills::gem_colors());
+    if let Some(pack) = flags.pack.clone().or_else(sprite_assets::active_pack) {
+        let ov = sprite_assets::load_pack(&pack);
+        let mut n = sprite_assets::apply_overrides(&mut sheets, &ov);
+        sheets.overrides = ov;
+        // player sheets are baked per loadout, so they take their override as
+        // they come out of the baker — including the ones already cached
+        n += sprite_assets::refresh_player_sheets(&mut sheets, &items::Equipment::starter());
+        info!("sprite pack '{pack}': {n} sprites loaded");
+    }
     let mut g = game::new_game(&sheets, flags.demo);
+    if let Some(spec) = &flags.loadout {
+        match sprite_assets::parse_loadout(spec) {
+            Some(eq) => {
+                g.start_eq = Some(eq);
+                sheets.ensure_player_sheet(&eq);
+                g.player.eq = eq;
+                entities::recalc_eq(&mut g.player);
+            }
+            None => eprintln!("--loadout: unknown item in '{spec}', ignoring"),
+        }
+    }
     game::boot_world(&mut g);
     if flags.auto || flags.demo {
         game::start_run(&mut g, &mut sheets);

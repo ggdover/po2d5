@@ -1,1 +1,5 @@
 /target
+# exported/edited art packs — regenerate the baked set with
+#   cargo run --release -- --export-sprites
+# and commit a pack deliberately with `git add -f` if you want it in history
+/assets/sprites

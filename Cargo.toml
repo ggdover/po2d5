@@ -25,6 +25,10 @@ bevy = { version = "0.18", default-features = false, features = [
     "multi_threaded",
 ] }
 
+# already in the tree via bevy_image; used by the sprite editor bridge to read
+# and write the PNGs the editor edits
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [profile.dev]
 opt-level = 1
 

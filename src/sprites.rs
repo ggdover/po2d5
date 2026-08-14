@@ -2587,6 +2587,10 @@ pub struct Sheets {
     // gear combination and cached (LRU, like the JS PLAYER_SHEETS map)
     pub player_sheets: HashMap<(ItemId, ItemId, ItemId), Sheet>,
     player_lru: Vec<(ItemId, ItemId, ItemId)>,
+    /// Edited art from the active sprite pack, kept so that player sheets baked
+    /// later (on a gear swap) can be overridden the moment they come out of the
+    /// baker. See sprite_assets.rs.
+    pub overrides: crate::sprite_assets::Overrides,
 }
 
 pub type FxKindKey = u8;
@@ -2665,6 +2669,7 @@ impl Sheets {
             orb_mp: bake_orb_pickup(hex("#3a6ac8")),
             player_sheets: HashMap::new(),
             player_lru: Vec::new(),
+            overrides: Default::default(),
         };
         sheets.ensure_player_sheet(&Equipment::starter());
         sheets
@@ -2677,7 +2682,8 @@ impl Sheets {
         if self.player_sheets.contains_key(&key) {
             return;
         }
-        let sheet = bake_actor(&player_actor_def(eq));
+        let mut sheet = bake_actor(&player_actor_def(eq));
+        crate::sprite_assets::apply_player_override(&mut sheet, eq, &self.overrides);
         self.player_sheets.insert(key, sheet);
         self.player_lru.push(key);
         if self.player_lru.len() > 10 {

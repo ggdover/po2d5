@@ -306,6 +306,8 @@ pub struct Game {
     pub next_monster_id: u32,
     pub demo: bool,
     pub demo_next: f32,
+    /// gear a `--loadout` run starts in, so edited per-loadout art is visible
+    pub start_eq: Option<Equipment>,
     /// effects the sim asked for; drained by the Bevy audio system each frame
     pub sfx_queue: Vec<SfxId>,
     pub muted: bool,

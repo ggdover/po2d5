@@ -1,0 +1,1150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ASHEN EXILE — sprite editor</title>
+<style>
+  :root {
+    --bg: #0d0c14; --panel: #14131d; --panel2: #1b1a26; --line: #2c2a3c;
+    --ink: #e8e0c8; --dim: #8a806c; --gold: #c8a05a; --hot: #ffd24a;
+    --warn: #c25a3a; --good: #7fb86a; --blue: #7fb8ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font: 12px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow: hidden; }
+  body { display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: 232px 1fr 268px;
+    grid-template-areas: "top top top" "side main right" "status status status"; height: 100vh; }
+
+  #topbar { grid-area: top; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 6px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  #side { grid-area: side; background: var(--panel); border-right: 1px solid var(--line);
+    display: flex; flex-direction: column; min-height: 0; }
+  #main { grid-area: main; position: relative; overflow: hidden; background: #08070d; }
+  #right { grid-area: right; background: var(--panel); border-left: 1px solid var(--line);
+    overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 12px; }
+  #status { grid-area: status; display: flex; gap: 14px; padding: 4px 8px; background: var(--panel);
+    border-top: 1px solid var(--line); color: var(--dim); }
+
+  button, select, input[type=text], input[type=number] {
+    background: var(--panel2); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 3px; padding: 3px 7px; font: inherit; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--gold); }
+  button.on { background: #3a2f1a; border-color: var(--gold); color: var(--hot); }
+  button.warn:hover { border-color: var(--warn); color: var(--warn); }
+  button.go { border-color: #3c5a34; color: var(--good); }
+  button.go:hover { background: #1d2a19; }
+  .sep { width: 1px; height: 20px; background: var(--line); margin: 0 3px; }
+  label.chk { color: var(--dim); display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
+  h3 { margin: 0 0 6px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--gold); font-weight: 600; }
+  .row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+  .dim { color: var(--dim); }
+
+  /* sprite list */
+  #search { margin: 6px; }
+  #list { overflow-y: auto; flex: 1; padding-bottom: 8px; }
+  .cat { padding: 6px 8px 2px; color: var(--gold); font-size: 10px; letter-spacing: .1em;
+    text-transform: uppercase; position: sticky; top: 0; background: var(--panel); }
+  .item { display: flex; align-items: center; gap: 6px; padding: 3px 8px; cursor: pointer; }
+  .item:hover { background: var(--panel2); }
+  .item.sel { background: #2a2438; color: var(--hot); }
+  .item .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .sz { color: var(--dim); font-size: 10px; }
+  .item .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hot); flex: none; }
+
+  /* canvas */
+  #cv { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  #overlayhelp { position: absolute; left: 10px; bottom: 10px; color: var(--dim); pointer-events: none; }
+
+  /* colour + palette */
+  #swatch { width: 26px; height: 22px; border: 1px solid var(--line); border-radius: 3px;
+    cursor: pointer; background-size: 8px 8px; }
+  #palette { display: flex; flex-direction: column; gap: 2px; max-height: 260px; overflow-y: auto; }
+  .pal { display: flex; align-items: center; gap: 6px; padding: 2px 3px; border-radius: 3px; }
+  .pal:hover { background: var(--panel2); }
+  .pal .chip { width: 18px; height: 18px; border: 1px solid var(--line); border-radius: 2px;
+    cursor: pointer; flex: none; }
+  .pal .hex { flex: 1; color: var(--dim); }
+  .pal .cnt { color: var(--dim); font-size: 10px; }
+  .pal input[type=color] { width: 22px; height: 20px; padding: 0; border: 1px solid var(--line);
+    background: none; cursor: pointer; }
+
+  #prevwrap { background: #08070d; border: 1px solid var(--line); border-radius: 3px;
+    display: flex; align-items: center; justify-content: center; padding: 6px; min-height: 90px; }
+  #cmpwrap { display: none; gap: 6px; }
+  #cmpwrap canvas { background: #08070d; border: 1px solid var(--line); border-radius: 3px; }
+
+  #toasts { position: fixed; right: 12px; bottom: 32px; display: flex; flex-direction: column;
+    gap: 6px; z-index: 50; }
+  .toast { background: var(--panel2); border: 1px solid var(--line); border-left: 3px solid var(--gold);
+    padding: 6px 10px; border-radius: 3px; max-width: 380px; white-space: pre-wrap; }
+  .toast.bad { border-left-color: var(--warn); }
+  .toast.good { border-left-color: var(--good); }
+
+  dialog { background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 4px; padding: 14px; min-width: 320px; }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+</style>
+</head>
+<body>
+
+<div id="topbar">
+  <span style="color:var(--hot);letter-spacing:.1em">ASHEN EXILE</span>
+  <div class="sep"></div>
+  <span class="dim">pack</span>
+  <select id="packsel" title="The art pack you are editing"></select>
+  <button id="newpack" title="Start a new version as a copy of this pack">+ new</button>
+  <button id="delpack" class="warn" title="Delete this pack">✕</button>
+  <button id="setactive" class="go" title="Make the game boot with this pack">use in game</button>
+  <button id="play" class="go" title="Launch the game on this pack">▶ play</button>
+  <button id="export" title="Re-bake the procedural art into this pack (overwrites it)">⚙ re-export</button>
+  <div class="sep"></div>
+  <button class="tool on" data-tool="pencil" title="Pencil (B)">✎</button>
+  <button class="tool" data-tool="eraser" title="Eraser (E)">⌫</button>
+  <button class="tool" data-tool="fill" title="Flood fill (G)">▨</button>
+  <button class="tool" data-tool="replace" title="Replace every pixel of the clicked colour (R)">⇄</button>
+  <button class="tool" data-tool="line" title="Line (L)">╱</button>
+  <button class="tool" data-tool="rect" title="Rectangle (U)">▢</button>
+  <button class="tool" data-tool="picker" title="Pick colour (I)">⊙</button>
+  <select id="scope" title="How far fill / replace reaches">
+    <option value="cell">this frame</option>
+    <option value="image" selected>whole sheet</option>
+  </select>
+  <div class="sep"></div>
+  <div id="swatch" title="Current colour"></div>
+  <input type="text" id="hex" value="#ffd24a" size="7" spellcheck="false">
+  <input type="range" id="alpha" min="0" max="255" value="255" title="Alpha" style="width:70px">
+  <input type="color" id="native" style="position:absolute;width:0;height:0;opacity:0">
+  <div class="sep"></div>
+  <button id="undo" title="Undo (Ctrl+Z)">↩</button>
+  <button id="redo" title="Redo (Ctrl+Shift+Z)">↪</button>
+  <div class="sep"></div>
+  <label class="chk"><input type="checkbox" id="showGrid" checked> grid</label>
+  <label class="chk"><input type="checkbox" id="showFrames" checked> frames</label>
+  <label class="chk"><input type="checkbox" id="showAnchors"> anchors</label>
+  <label class="chk"><input type="checkbox" id="showDiff"> diff</label>
+  <button id="fit" title="Fit in view (0)">fit</button>
+  <div class="sep"></div>
+  <button id="save" class="go" title="Save into this pack (Ctrl+S)">💾 save</button>
+  <button id="revert" class="warn" title="Restore this sprite from the base pack">⟲ revert</button>
+  <button id="download" title="Download this PNG">⇩</button>
+  <button id="upload" title="Replace from a PNG file of the same size">⇧</button>
+  <input type="file" id="file" accept="image/png" style="display:none">
+</div>
+
+<div id="side">
+  <input type="text" id="search" placeholder="filter sprites…">
+  <div id="list"></div>
+</div>
+
+<div id="main">
+  <canvas id="cv"></canvas>
+  <div id="overlayhelp">wheel: zoom · middle/space-drag: pan · alt-click: pick</div>
+</div>
+
+<div id="right">
+  <div>
+    <h3>Sprite</h3>
+    <div id="info" class="dim">—</div>
+  </div>
+
+  <div id="animbox" style="display:none">
+    <h3>Animation</h3>
+    <div class="row">
+      <select id="animsel" style="flex:1"></select>
+      <button id="playanim" title="Play / pause">▶</button>
+    </div>
+    <div class="row" id="dirrow">
+      <span class="dim" style="width:34px">dir</span>
+      <input type="range" id="dir" min="0" max="7" value="2" style="flex:1">
+      <span id="dirlabel" class="dim">2</span>
+    </div>
+    <div class="row">
+      <span class="dim" style="width:34px">frame</span>
+      <input type="range" id="frame" min="0" max="3" value="0" style="flex:1">
+      <span id="framelabel" class="dim">0</span>
+    </div>
+    <div id="prevwrap"><canvas id="prev"></canvas></div>
+    <div class="row">
+      <span class="dim" style="width:34px">zoom</span>
+      <input type="range" id="pzoom" min="1" max="8" value="3" style="flex:1">
+      <button id="gotoframe" title="Centre the editor on this frame">go to</button>
+    </div>
+  </div>
+
+  <div>
+    <h3>Palette <span id="palcount" class="dim"></span></h3>
+    <label class="chk" style="margin-bottom:4px">
+      <input type="checkbox" id="palAllPack"> recolour across the whole pack
+    </label>
+    <div id="palette"></div>
+  </div>
+
+  <div>
+    <h3>Compare</h3>
+    <div class="row">
+      <select id="cmpsel" style="flex:1"><option value="">off</option></select>
+    </div>
+    <div id="cmpwrap">
+      <div><div class="dim" style="text-align:center">this pack</div><canvas id="cmpA"></canvas></div>
+      <div><div class="dim" style="text-align:center" id="cmpBname">other</div><canvas id="cmpB"></canvas></div>
+    </div>
+    <div id="cmpinfo" class="dim"></div>
+  </div>
+</div>
+
+<div id="status">
+  <span id="st_name">no sprite</span>
+  <span id="st_pos"></span>
+  <span id="st_cell"></span>
+  <span id="st_zoom"></span>
+  <span id="st_state"></span>
+  <span id="st_pack" style="margin-left:auto"></span>
+</div>
+
+<div id="toasts"></div>
+
+<dialog id="newdlg">
+  <h3>New pack</h3>
+  <div class="row"><span class="dim" style="width:46px">name</span>
+    <input type="text" id="newname" placeholder="v2" style="flex:1"></div>
+  <div class="row"><span class="dim" style="width:46px">copy of</span>
+    <select id="newfrom" style="flex:1"></select></div>
+  <div class="row" style="justify-content:flex-end;margin-top:10px">
+    <button id="newcancel">cancel</button>
+    <button id="newok" class="go">create</button>
+  </div>
+</dialog>
+
+<dialog id="exportdlg">
+  <h3>Re-export baked art</h3>
+  <div class="dim" style="max-width:380px">
+    Runs the game's <code>--export-sprites</code> and overwrites every PNG in
+    <b id="exppack"></b> with freshly baked art. Edits in that pack are lost.
+    <br><br>The player sheet is baked per gear loadout; every loadout already in
+    the pack is refreshed, and you can add another here.
+  </div>
+  <div class="row" style="margin-top:8px"><span class="dim" style="width:56px">loadout</span>
+    <select id="exphelm"></select><select id="expbody"></select><select id="expweapon"></select></div>
+  <div class="row"><label class="chk"><input type="checkbox" id="expadd"> add this loadout</label></div>
+  <div class="row" style="justify-content:flex-end;margin-top:10px">
+    <button id="expcancel">cancel</button>
+    <button id="expok" class="go">re-export</button>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------------------
+// state
+// ---------------------------------------------------------------------------
+let packs = [], activePack = null, basePack = "base";
+let pack = "base", cmpPack = "";
+let entries = [], cur = null;
+let iw = 0, ih = 0, data = null;              // editable pixels
+let buf = document.createElement("canvas"), bctx = buf.getContext("2d", { willReadFrequently: true });
+let cmpData = null, cmpBuf = document.createElement("canvas");
+let cmpCtx = cmpBuf.getContext("2d", { willReadFrequently: true });
+let diffSet = new Set();                       // sprite names that differ from base
+let view = { zoom: 4, ox: 0, oy: 0 };
+let tool = "pencil", color = [255, 210, 74, 255], scope = "image";
+let undoStack = [], redoStack = [], dirty = false;
+let mouse = { x: 0, y: 0, imgx: -1, imgy: -1, down: false, panning: false, sx: 0, sy: 0, ox: 0, oy: 0 };
+let stroke = null, dragStart = null, spaceDown = false;
+let anim = { playing: false, t: 0, frame: 0, dir: 2, last: 0 };
+
+const cv = $("cv"), ctx = cv.getContext("2d");
+ctx.imageSmoothingEnabled = false;
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+function toast(msg, cls = "") {
+  const d = document.createElement("div");
+  d.className = "toast " + cls;
+  d.textContent = msg;
+  $("toasts").appendChild(d);
+  setTimeout(() => d.remove(), cls === "bad" ? 7000 : 3200);
+}
+const hex2 = (n) => n.toString(16).padStart(2, "0");
+const toHex = (c) => "#" + hex2(c[0]) + hex2(c[1]) + hex2(c[2]);
+function parseHex(s) {
+  s = s.trim().replace(/^#/, "");
+  if (s.length === 3) s = s.split("").map((c) => c + c).join("");
+  if (!/^[0-9a-f]{6}$/i.test(s)) return null;
+  return [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)];
+}
+function setColor(c) {
+  color = [c[0], c[1], c[2], c[3] === undefined ? color[3] : c[3]];
+  $("hex").value = toHex(color);
+  $("alpha").value = color[3];
+  $("swatch").style.background =
+    `linear-gradient(${toHex(color)},${toHex(color)}), repeating-conic-gradient(#555 0 25%, #333 0 50%)`;
+  $("swatch").style.opacity = 0.25 + 0.75 * (color[3] / 255);
+}
+const idx = (x, y) => (y * iw + x) * 4;
+const getPx = (x, y) => { const i = idx(x, y); return [data[i], data[i + 1], data[i + 2], data[i + 3]]; };
+function setPx(x, y, c) {
+  if (x < 0 || y < 0 || x >= iw || y >= ih) return;
+  const i = idx(x, y);
+  if (stroke) {
+    const k = y * iw + x;
+    if (!stroke.seen.has(k)) {
+      stroke.seen.add(k);
+      stroke.before.push([k, data[i], data[i + 1], data[i + 2], data[i + 3]]);
+    }
+  }
+  data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = c[3];
+}
+function flush() { bctx.putImageData(new ImageData(data, iw, ih), 0, 0); }
+
+// frame geometry ------------------------------------------------------------
+function cellSize() {
+  if (cur && cur.kind === "sheet") return [cur.fw, cur.fh];
+  return [iw, ih];
+}
+function cellOf(x, y) {
+  const [w, h] = cellSize();
+  return [Math.floor(x / w), Math.floor(y / h)];
+}
+function cellBounds(x, y) {
+  const [w, h] = cellSize(), [cx, cy] = cellOf(x, y);
+  return [cx * w, cy * h, w, h];
+}
+/** Which animation + direction + frame a cell belongs to (sheets only). */
+function cellInfo(cx, cy) {
+  if (!cur || cur.kind !== "sheet" || !cur.anims) return "";
+  for (const a of cur.anims) {
+    const rows = cur.dirs > 1 ? cur.dirs : 1;
+    if (cy >= a.row && cy < a.row + rows && cx < a.frames) {
+      const d = cur.dirs > 1 ? ` dir ${cy - a.row}` : "";
+      return `${a.id}${d} frame ${cx}`;
+    }
+  }
+  return "unused cell";
+}
+
+// ---------------------------------------------------------------------------
+// undo
+// ---------------------------------------------------------------------------
+function strokeStart() { stroke = { seen: new Set(), before: [] }; }
+function strokeEnd() {
+  if (!stroke || !stroke.before.length) { stroke = null; return; }
+  const after = stroke.before.map(([k]) => {
+    const i = k * 4;
+    return [k, data[i], data[i + 1], data[i + 2], data[i + 3]];
+  });
+  undoStack.push({ before: stroke.before, after });
+  if (undoStack.length > 200) undoStack.shift();
+  redoStack.length = 0;
+  stroke = null;
+  markDirty(true);
+}
+function applyPatch(p, which) {
+  for (const [k, r, g, b, a] of p[which]) {
+    const i = k * 4;
+    data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = a;
+  }
+  flush(); buildPalette(); render();
+}
+function doUndo() { const p = undoStack.pop(); if (!p) return; redoStack.push(p); applyPatch(p, "before"); markDirty(true); }
+function doRedo() { const p = redoStack.pop(); if (!p) return; undoStack.push(p); applyPatch(p, "after"); markDirty(true); }
+function markDirty(d) { dirty = d; updateStatus(); }
+
+// ---------------------------------------------------------------------------
+// drawing operations
+// ---------------------------------------------------------------------------
+function linePixels(x0, y0, x1, y1, fn) {
+  x0 |= 0; y0 |= 0; x1 |= 0; y1 |= 0;
+  const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0);
+  const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  for (;;) {
+    fn(x0, y0);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+const same = (a, b) => a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
+
+function floodFill(x, y, c) {
+  const target = getPx(x, y);
+  if (same(target, c)) return;
+  const [bx, by, bw, bh] = scope === "cell" ? cellBounds(x, y) : [0, 0, iw, ih];
+  const q = [[x, y]];
+  while (q.length) {
+    const [px, py] = q.pop();
+    if (px < bx || py < by || px >= bx + bw || py >= by + bh) continue;
+    if (!same(getPx(px, py), target)) continue;
+    setPx(px, py, c);
+    q.push([px + 1, py], [px - 1, py], [px, py + 1], [px, py - 1]);
+  }
+}
+function replaceColor(x, y, c) {
+  const target = getPx(x, y);
+  if (same(target, c)) return;
+  const [bx, by, bw, bh] = scope === "cell" ? cellBounds(x, y) : [0, 0, iw, ih];
+  for (let py = by; py < by + bh; py++)
+    for (let px = bx; px < bx + bw; px++)
+      if (same(getPx(px, py), target)) setPx(px, py, c);
+}
+/** Recolour one palette entry everywhere in this sprite (alpha kept). */
+function remapColor(from, to) {
+  let n = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] === from[0] && data[i + 1] === from[1] && data[i + 2] === from[2] && data[i + 3] > 0) {
+      const k = i / 4;
+      if (stroke && !stroke.seen.has(k)) {
+        stroke.seen.add(k);
+        stroke.before.push([k, data[i], data[i + 1], data[i + 2], data[i + 3]]);
+      }
+      data[i] = to[0]; data[i + 1] = to[1]; data[i + 2] = to[2];
+      n++;
+    }
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------------------
+// server i/o
+// ---------------------------------------------------------------------------
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const t = await r.text();
+  let j = null;
+  try { j = JSON.parse(t); } catch (e) { j = { error: t.slice(0, 300) }; }
+  if (!r.ok || j.error) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+
+async function refreshState(keepPack) {
+  const s = await api("/api/state");
+  packs = s.packs; activePack = s.active; basePack = s.base;
+  if (!keepPack || !packs.some((p) => p.name === pack)) {
+    pack = activePack || (packs[0] && packs[0].name) || basePack;
+  }
+  const sel = $("packsel");
+  sel.innerHTML = packs.map((p) =>
+    `<option value="${p.name}"${p.name === pack ? " selected" : ""}>${p.name} (${p.sprites})${p.name === activePack ? " ●" : ""}</option>`).join("");
+  const cs = $("cmpsel");
+  cs.innerHTML = `<option value="">off</option>` + packs.filter((p) => p.name !== pack)
+    .map((p) => `<option value="${p.name}"${p.name === cmpPack ? " selected" : ""}>${p.name}</option>`).join("");
+  $("newfrom").innerHTML = packs.map((p) => `<option${p.name === pack ? " selected" : ""}>${p.name}</option>`).join("");
+  $("st_pack").textContent = `pack ${pack}${activePack ? ` · game boots ${activePack}` : " · game boots baked art"}`;
+}
+
+async function loadManifest() {
+  const m = await api(`/api/manifest?pack=${encodeURIComponent(pack)}`);
+  entries = m.entries;
+  await refreshDiff();
+  buildList();
+}
+
+async function refreshDiff() {
+  diffSet = new Set();
+  if (pack === basePack) return;
+  try {
+    const d = await api(`/api/diff?a=${encodeURIComponent(pack)}&b=${encodeURIComponent(basePack)}`);
+    diffSet = new Set(d.changed);
+  } catch (e) { /* base may not exist yet */ }
+}
+
+async function loadSprite(entry) {
+  if (dirty && !confirm("Discard unsaved changes to " + cur.name + "?")) return;
+  const im = new Image();
+  im.src = `/sprite/${entry.name}.png?pack=${encodeURIComponent(pack)}&t=${Date.now()}`;
+  await im.decode();
+  cur = entry;
+  iw = im.naturalWidth; ih = im.naturalHeight;
+  buf.width = iw; buf.height = ih;
+  bctx.clearRect(0, 0, iw, ih);
+  bctx.drawImage(im, 0, 0);
+  data = bctx.getImageData(0, 0, iw, ih).data;
+  undoStack.length = 0; redoStack.length = 0;
+  markDirty(false);
+  anim.frame = 0; anim.t = 0;
+  buildInfo(); buildAnimPanel(); buildPalette(); buildList();
+  await loadCompare();
+  fitView();
+}
+
+async function loadCompare() {
+  cmpData = null;
+  $("cmpwrap").style.display = cmpPack ? "flex" : "none";
+  $("cmpinfo").textContent = "";
+  if (!cmpPack || !cur) { render(); return; }
+  try {
+    const im = new Image();
+    im.src = `/sprite/${cur.name}.png?pack=${encodeURIComponent(cmpPack)}&t=${Date.now()}`;
+    await im.decode();
+    cmpBuf.width = im.naturalWidth; cmpBuf.height = im.naturalHeight;
+    cmpCtx.clearRect(0, 0, cmpBuf.width, cmpBuf.height);
+    cmpCtx.drawImage(im, 0, 0);
+    if (cmpBuf.width === iw && cmpBuf.height === ih) {
+      cmpData = cmpCtx.getImageData(0, 0, iw, ih).data;
+      let n = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] !== cmpData[i] || data[i + 1] !== cmpData[i + 1] ||
+            data[i + 2] !== cmpData[i + 2] || data[i + 3] !== cmpData[i + 3]) n++;
+      }
+      $("cmpinfo").textContent = n
+        ? `${n} of ${iw * ih} pixels differ from ${cmpPack}`
+        : `identical to ${cmpPack}`;
+    } else {
+      $("cmpinfo").textContent = `${cmpPack} has a different size (${cmpBuf.width}x${cmpBuf.height})`;
+    }
+    $("cmpBname").textContent = cmpPack;
+  } catch (e) {
+    $("cmpinfo").textContent = `${cmpPack} has no ${cur.name}`;
+  }
+  drawCompare();
+  render();
+}
+
+async function saveSprite() {
+  if (!cur) return;
+  const blob = await new Promise((res) => buf.toBlob(res, "image/png"));
+  try {
+    await api(`/sprite/${cur.name}.png?pack=${encodeURIComponent(pack)}`,
+      { method: "PUT", body: blob });
+    markDirty(false);
+    await refreshDiff(); buildList();
+    toast(`saved ${cur.name} → ${pack}`, "good");
+  } catch (e) { toast("save failed: " + e.message, "bad"); }
+}
+
+async function revertSprite() {
+  if (!cur) return;
+  if (!confirm(`Restore ${cur.name} from the ${basePack} pack?`)) return;
+  try {
+    await api(`/sprite/${cur.name}.png?pack=${encodeURIComponent(pack)}`, { method: "DELETE" });
+    markDirty(false);
+    await loadSprite(cur);
+    await refreshDiff(); buildList();
+    toast(`restored ${cur.name}`, "good");
+  } catch (e) { toast("revert failed: " + e.message, "bad"); }
+}
+
+// ---------------------------------------------------------------------------
+// side list
+// ---------------------------------------------------------------------------
+function buildList() {
+  const q = $("search").value.trim().toLowerCase();
+  const el = $("list");
+  el.innerHTML = "";
+  let cat = null;
+  for (const e of entries) {
+    if (q && !e.name.toLowerCase().includes(q) && !e.category.includes(q)) continue;
+    if (e.category !== cat) {
+      cat = e.category;
+      const h = document.createElement("div");
+      h.className = "cat";
+      h.textContent = cat;
+      el.appendChild(h);
+    }
+    const d = document.createElement("div");
+    d.className = "item" + (cur && cur.name === e.name ? " sel" : "");
+    d.innerHTML = `<span class="nm">${e.name}</span><span class="sz">${e.w}×${e.h}</span>` +
+      (diffSet.has(e.name) ? `<span class="dot" title="differs from ${basePack}"></span>` : "");
+    d.onclick = () => loadSprite(e);
+    el.appendChild(d);
+  }
+}
+
+function buildInfo() {
+  if (!cur) return;
+  const parts = [`<b>${cur.name}</b>`, `${cur.w}×${cur.h}`, cur.category];
+  if (cur.kind === "sheet") {
+    parts.push(`frames ${cur.fw}×${cur.fh}`, `anchor ${cur.ax},${cur.ay}`, `dirs ${cur.dirs}`);
+  } else {
+    parts.push(`anchor ${cur.ax},${cur.ay}`);
+  }
+  if (cur.loadout) parts.push(`loadout ${cur.loadout.helm} / ${cur.loadout.body} / ${cur.loadout.weapon}`);
+  $("info").innerHTML = parts.join("<br>");
+}
+
+// ---------------------------------------------------------------------------
+// animation panel
+// ---------------------------------------------------------------------------
+function buildAnimPanel() {
+  const box = $("animbox");
+  if (!cur || cur.kind !== "sheet" || !cur.anims || !cur.anims.length) {
+    box.style.display = "none";
+    return;
+  }
+  box.style.display = "";
+  $("animsel").innerHTML = cur.anims.map((a, i) =>
+    `<option value="${i}">${a.id} · ${a.frames}f @${a.fps}fps${a.looping ? " ↻" : ""}</option>`).join("");
+  $("dirrow").style.display = cur.dirs > 1 ? "" : "none";
+  $("dir").max = Math.max(0, cur.dirs - 1);
+  anim.dir = Math.min(anim.dir, cur.dirs - 1);
+  $("dir").value = anim.dir;
+  syncAnimUI();
+}
+function curAnim() {
+  if (!cur || cur.kind !== "sheet" || !cur.anims || !cur.anims.length) return null;
+  return cur.anims[+$("animsel").value] || cur.anims[0];
+}
+function syncAnimUI() {
+  const a = curAnim();
+  if (!a) return;
+  $("frame").max = a.frames - 1;
+  anim.frame = Math.min(anim.frame, a.frames - 1);
+  $("frame").value = anim.frame;
+  $("framelabel").textContent = anim.frame;
+  $("dirlabel").textContent = anim.dir;
+  drawPreview();
+}
+function drawPreview() {
+  const a = curAnim();
+  const p = $("prev"), pc = p.getContext("2d");
+  if (!a) return;
+  const z = +$("pzoom").value;
+  p.width = cur.fw * z; p.height = cur.fh * z;
+  pc.imageSmoothingEnabled = false;
+  pc.clearRect(0, 0, p.width, p.height);
+  const row = a.row + (cur.dirs > 1 ? anim.dir : 0);
+  pc.drawImage(buf, anim.frame * cur.fw, row * cur.fh, cur.fw, cur.fh, 0, 0, p.width, p.height);
+  // anchor marker
+  if ($("showAnchors").checked) {
+    pc.fillStyle = "rgba(255,210,74,.9)";
+    pc.fillRect(cur.ax * z - 1, cur.ay * z - 1, 3, 3);
+  }
+}
+function animTick(now) {
+  requestAnimationFrame(animTick);
+  const a = curAnim();
+  if (!a || !anim.playing) { anim.last = now; return; }
+  const dt = (now - anim.last) / 1000;
+  anim.last = now;
+  anim.t += dt;
+  const f = Math.floor(anim.t * a.fps);
+  const nf = a.looping ? f % a.frames : Math.min(f, a.frames - 1);
+  if (!a.looping && f >= a.frames + 3) { anim.t = 0; }
+  if (nf !== anim.frame) {
+    anim.frame = nf;
+    $("frame").value = nf;
+    $("framelabel").textContent = nf;
+    drawPreview();
+  }
+}
+requestAnimationFrame((t) => { anim.last = t; animTick(t); });
+
+// ---------------------------------------------------------------------------
+// palette
+// ---------------------------------------------------------------------------
+function paletteOf(px) {
+  const map = new Map();
+  for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] === 0) continue;
+    const k = (px[i] << 24 | px[i + 1] << 16 | px[i + 2] << 8 | px[i + 3]) >>> 0;
+    map.set(k, (map.get(k) || 0) + 1);
+  }
+  return [...map.entries()].sort((a, b) => b[1] - a[1]).map(([k, n]) => ({
+    c: [(k >>> 24) & 255, (k >>> 16) & 255, (k >>> 8) & 255, k & 255], n,
+  }));
+}
+
+function buildPalette() {
+  const el = $("palette");
+  el.innerHTML = "";
+  if (!data) { $("palcount").textContent = ""; return; }
+  const pal = paletteOf(data);
+  $("palcount").textContent = `${pal.length} colours`;
+  for (const { c, n } of pal) {
+    const row = document.createElement("div");
+    row.className = "pal";
+    const chip = document.createElement("div");
+    chip.className = "chip";
+    chip.style.background = toHex(c);
+    chip.title = "Use as the drawing colour";
+    chip.onclick = () => setColor(c);
+    const hex = document.createElement("span");
+    hex.className = "hex";
+    hex.textContent = toHex(c) + (c[3] < 255 ? ` a${c[3]}` : "");
+    const cnt = document.createElement("span");
+    cnt.className = "cnt";
+    cnt.textContent = n;
+    const pick = document.createElement("input");
+    pick.type = "color";
+    pick.value = toHex(c);
+    pick.title = "Recolour every pixel of this colour";
+    pick.onchange = () => applyRemap(c, parseHex(pick.value));
+    row.append(chip, hex, cnt, pick);
+    el.appendChild(row);
+  }
+}
+
+async function applyRemap(from, to) {
+  if (!to) return;
+  if ($("palAllPack").checked) return remapAcrossPack(from, to);
+  strokeStart();
+  const n = remapColor(from, to);
+  strokeEnd();
+  flush(); buildPalette(); drawPreview(); render();
+  toast(`recoloured ${n} pixels in ${cur.name}`);
+}
+
+/** The same recolour, applied to every sprite in the pack and saved. */
+async function remapAcrossPack(from, to) {
+  if (!confirm(`Recolour ${toHex(from)} → ${toHex(to)} in every sprite of pack "${pack}"?\nThis saves each changed sprite.`))
+    return;
+  const work = document.createElement("canvas");
+  const wctx = work.getContext("2d", { willReadFrequently: true });
+  let touched = 0, pixels = 0;
+  for (const e of entries) {
+    const im = new Image();
+    im.src = `/sprite/${e.name}.png?pack=${encodeURIComponent(pack)}&t=${Date.now()}`;
+    try { await im.decode(); } catch (err) { continue; }
+    work.width = im.naturalWidth; work.height = im.naturalHeight;
+    wctx.clearRect(0, 0, work.width, work.height);
+    wctx.drawImage(im, 0, 0);
+    const id = wctx.getImageData(0, 0, work.width, work.height);
+    const d = id.data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      if (d[i] === from[0] && d[i + 1] === from[1] && d[i + 2] === from[2] && d[i + 3] > 0) {
+        d[i] = to[0]; d[i + 1] = to[1]; d[i + 2] = to[2]; n++;
+      }
+    }
+    if (!n) continue;
+    wctx.putImageData(id, 0, 0);
+    const blob = await new Promise((res) => work.toBlob(res, "image/png"));
+    await api(`/sprite/${e.name}.png?pack=${encodeURIComponent(pack)}`, { method: "PUT", body: blob });
+    touched++; pixels += n;
+  }
+  toast(`recoloured ${pixels} pixels across ${touched} sprites`, "good");
+  await refreshDiff();
+  if (cur) await loadSprite(cur);
+}
+
+// ---------------------------------------------------------------------------
+// view + rendering
+// ---------------------------------------------------------------------------
+function resize() {
+  const r = $("main").getBoundingClientRect();
+  cv.width = Math.floor(r.width); cv.height = Math.floor(r.height);
+  ctx.imageSmoothingEnabled = false;
+  render();
+}
+function fitView() {
+  if (!iw) return;
+  const z = Math.max(1, Math.min(Math.floor(cv.width / iw), Math.floor(cv.height / ih)));
+  view.zoom = Math.min(24, z || 1);
+  view.ox = Math.round((cv.width - iw * view.zoom) / 2);
+  view.oy = Math.round((cv.height - ih * view.zoom) / 2);
+  render();
+}
+function zoomAt(sx, sy, dz) {
+  const z0 = view.zoom;
+  const z = Math.max(1, Math.min(40, z0 + dz));
+  if (z === z0) return;
+  view.ox = Math.round(sx - (sx - view.ox) * (z / z0));
+  view.oy = Math.round(sy - (sy - view.oy) * (z / z0));
+  view.zoom = z;
+  render();
+}
+
+let checker = null;
+function makeChecker() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 16;
+  const g = c.getContext("2d");
+  g.fillStyle = "#1a1926"; g.fillRect(0, 0, 16, 16);
+  g.fillStyle = "#15141f"; g.fillRect(0, 0, 8, 8); g.fillRect(8, 8, 8, 8);
+  checker = ctx.createPattern(c, "repeat");
+}
+
+function render() {
+  if (!cv.width) return;
+  ctx.fillStyle = "#08070d";
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  if (!iw) return;
+  if (!checker) makeChecker();
+  const z = view.zoom, W = iw * z, H = ih * z;
+  ctx.save();
+  ctx.translate(view.ox, view.oy);
+  ctx.fillStyle = checker;
+  ctx.fillRect(0, 0, W, H);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(buf, 0, 0, W, H);
+
+  // pixels that differ from the compared pack
+  if (cmpData && $("showDiff").checked) {
+    ctx.fillStyle = "rgba(255,80,120,.55)";
+    for (let y = 0; y < ih; y++) {
+      for (let x = 0; x < iw; x++) {
+        const i = idx(x, y);
+        if (data[i] !== cmpData[i] || data[i + 1] !== cmpData[i + 1] ||
+            data[i + 2] !== cmpData[i + 2] || data[i + 3] !== cmpData[i + 3]) {
+          ctx.fillRect(x * z, y * z, z, z);
+        }
+      }
+    }
+  }
+
+  // pixel grid
+  if ($("showGrid").checked && z >= 8) {
+    ctx.strokeStyle = "rgba(255,255,255,.07)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x <= iw; x++) { ctx.moveTo(x * z + .5, 0); ctx.lineTo(x * z + .5, H); }
+    for (let y = 0; y <= ih; y++) { ctx.moveTo(0, y * z + .5); ctx.lineTo(W, y * z + .5); }
+    ctx.stroke();
+  }
+  // frame cells
+  const [cw, ch] = cellSize();
+  if ($("showFrames").checked && cur && cur.kind === "sheet") {
+    ctx.strokeStyle = "rgba(200,160,90,.45)";
+    ctx.beginPath();
+    for (let x = 0; x <= iw; x += cw) { ctx.moveTo(x * z + .5, 0); ctx.lineTo(x * z + .5, H); }
+    for (let y = 0; y <= ih; y += ch) { ctx.moveTo(0, y * z + .5); ctx.lineTo(W, y * z + .5); }
+    ctx.stroke();
+  }
+  // anchors, one per frame cell
+  if ($("showAnchors").checked && cur) {
+    ctx.fillStyle = "rgba(255,210,74,.85)";
+    for (let cy = 0; cy < ih; cy += ch) {
+      for (let cx = 0; cx < iw; cx += cw) {
+        const ax = (cx + cur.ax) * z, ay = (cy + cur.ay) * z;
+        ctx.fillRect(ax - 3, ay, 7, 1);
+        ctx.fillRect(ax, ay - 3, 1, 7);
+      }
+    }
+  }
+  // brush preview
+  if (mouse.imgx >= 0 && !mouse.panning) {
+    ctx.strokeStyle = "rgba(255,255,255,.8)";
+    ctx.strokeRect(mouse.imgx * z + .5, mouse.imgy * z + .5, z - 1, z - 1);
+    if (dragStart && (tool === "line" || tool === "rect")) {
+      ctx.fillStyle = "rgba(255,210,74,.35)";
+      previewShape((x, y) => ctx.fillRect(x * z, y * z, z, z));
+    }
+  }
+  ctx.restore();
+  updateStatus();
+}
+
+function previewShape(plot) {
+  if (!dragStart) return;
+  const [x0, y0] = dragStart, x1 = mouse.imgx, y1 = mouse.imgy;
+  if (tool === "line") linePixels(x0, y0, x1, y1, plot);
+  else {
+    const ax = Math.min(x0, x1), bx = Math.max(x0, x1);
+    const ay = Math.min(y0, y1), by = Math.max(y0, y1);
+    for (let x = ax; x <= bx; x++) { plot(x, ay); plot(x, by); }
+    for (let y = ay; y <= by; y++) { plot(ax, y); plot(bx, y); }
+  }
+}
+
+function drawCompare() {
+  for (const [id, src] of [["cmpA", buf], ["cmpB", cmpBuf]]) {
+    const c = $(id), g = c.getContext("2d");
+    const w = 112, h = 92;
+    c.width = w; c.height = h;
+    g.imageSmoothingEnabled = false;
+    g.clearRect(0, 0, w, h);
+    if (!src.width) continue;
+    // show the current frame cell when it is a sheet, else the whole image
+    const a = curAnim();
+    let sx = 0, sy = 0, sw = src.width, sh = src.height;
+    if (a && cur.kind === "sheet") {
+      sw = cur.fw; sh = cur.fh;
+      sx = anim.frame * cur.fw;
+      sy = (a.row + (cur.dirs > 1 ? anim.dir : 0)) * cur.fh;
+    }
+    const z = Math.max(1, Math.min(Math.floor(w / sw), Math.floor(h / sh)));
+    g.drawImage(src, sx, sy, sw, sh, Math.floor((w - sw * z) / 2), Math.floor((h - sh * z) / 2), sw * z, sh * z);
+  }
+}
+
+function updateStatus() {
+  $("st_name").textContent = cur ? cur.name : "no sprite";
+  $("st_pos").textContent = mouse.imgx >= 0 ? `${mouse.imgx},${mouse.imgy}` : "";
+  $("st_cell").textContent = mouse.imgx >= 0 ? cellInfo(...cellOf(mouse.imgx, mouse.imgy)) : "";
+  $("st_zoom").textContent = `${view.zoom}×`;
+  $("st_state").textContent = dirty ? "● unsaved" : "";
+  $("st_state").style.color = dirty ? "var(--hot)" : "var(--dim)";
+}
+
+// ---------------------------------------------------------------------------
+// input
+// ---------------------------------------------------------------------------
+function updMouse(e) {
+  const r = cv.getBoundingClientRect();
+  mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top;
+  mouse.imgx = Math.floor((mouse.x - view.ox) / view.zoom);
+  mouse.imgy = Math.floor((mouse.y - view.oy) / view.zoom);
+  if (mouse.imgx < 0 || mouse.imgy < 0 || mouse.imgx >= iw || mouse.imgy >= ih) {
+    mouse.imgx = mouse.imgy = -1;
+  }
+}
+function paintAt(x, y) {
+  const c = tool === "eraser" ? [0, 0, 0, 0] : color;
+  if (tool === "pencil" || tool === "eraser") setPx(x, y, c);
+  else if (tool === "fill") floodFill(x, y, c);
+  else if (tool === "replace") replaceColor(x, y, c);
+}
+
+cv.addEventListener("mousedown", (e) => {
+  if (!data) return;
+  updMouse(e);
+  if (e.button === 1 || spaceDown) {
+    mouse.panning = true; mouse.sx = e.clientX; mouse.sy = e.clientY;
+    mouse.ox = view.ox; mouse.oy = view.oy;
+    e.preventDefault();
+    return;
+  }
+  if (mouse.imgx < 0) return;
+  if (tool === "picker" || e.altKey) { setColor(getPx(mouse.imgx, mouse.imgy)); return; }
+  if (tool === "line" || tool === "rect") { dragStart = [mouse.imgx, mouse.imgy]; render(); return; }
+  mouse.down = true;
+  strokeStart();
+  paintAt(mouse.imgx, mouse.imgy);
+  flush(); buildPalette(); drawPreview(); render();
+});
+
+window.addEventListener("mousemove", (e) => {
+  if (mouse.panning) {
+    view.ox = mouse.ox + (e.clientX - mouse.sx);
+    view.oy = mouse.oy + (e.clientY - mouse.sy);
+    render();
+    return;
+  }
+  const px = mouse.imgx, py = mouse.imgy;
+  updMouse(e);
+  if (mouse.down && mouse.imgx >= 0 && data) {
+    if (px >= 0) linePixels(px, py, mouse.imgx, mouse.imgy, (x, y) => paintAt(x, y));
+    else paintAt(mouse.imgx, mouse.imgy);
+    flush(); drawPreview();
+  }
+  render();
+});
+
+window.addEventListener("mouseup", () => {
+  if (mouse.panning) { mouse.panning = false; return; }
+  if (dragStart && data) {
+    strokeStart();
+    const c = tool === "eraser" ? [0, 0, 0, 0] : color;
+    previewShape((x, y) => setPx(x, y, c));
+    strokeEnd();
+    dragStart = null;
+    flush(); buildPalette(); drawPreview(); render();
+    return;
+  }
+  if (mouse.down) { mouse.down = false; strokeEnd(); buildPalette(); }
+});
+
+cv.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  updMouse(e);
+  zoomAt(mouse.x, mouse.y, e.deltaY < 0 ? Math.max(1, Math.round(view.zoom * .25)) : -Math.max(1, Math.round(view.zoom * .2)));
+}, { passive: false });
+
+cv.addEventListener("contextmenu", (e) => e.preventDefault());
+
+window.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  const k = e.key.toLowerCase();
+  if (e.code === "Space") { spaceDown = true; e.preventDefault(); return; }
+  if (e.ctrlKey && k === "z") { e.preventDefault(); e.shiftKey ? doRedo() : doUndo(); return; }
+  if (e.ctrlKey && k === "y") { e.preventDefault(); doRedo(); return; }
+  if (e.ctrlKey && k === "s") { e.preventDefault(); saveSprite(); return; }
+  const tools = { b: "pencil", e: "eraser", g: "fill", r: "replace", l: "line", u: "rect", i: "picker" };
+  if (tools[k]) { setTool(tools[k]); return; }
+  if (k === "0") fitView();
+  if (k === "+" || k === "=") zoomAt(cv.width / 2, cv.height / 2, 1);
+  if (k === "-") zoomAt(cv.width / 2, cv.height / 2, -1);
+  if (k === " ") e.preventDefault();
+});
+window.addEventListener("keyup", (e) => { if (e.code === "Space") spaceDown = false; });
+
+function setTool(t) {
+  tool = t;
+  document.querySelectorAll(".tool").forEach((b) => b.classList.toggle("on", b.dataset.tool === t));
+}
+document.querySelectorAll(".tool").forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
+
+// ---------------------------------------------------------------------------
+// topbar + panels wiring
+// ---------------------------------------------------------------------------
+$("scope").onchange = (e) => (scope = e.target.value);
+$("hex").onchange = (e) => { const c = parseHex(e.target.value); if (c) setColor(c); else $("hex").value = toHex(color); };
+$("alpha").oninput = (e) => setColor([color[0], color[1], color[2], +e.target.value]);
+$("swatch").onclick = () => { $("native").value = toHex(color); $("native").click(); };
+$("native").oninput = (e) => { const c = parseHex(e.target.value); if (c) setColor(c); };
+$("undo").onclick = doUndo;
+$("redo").onclick = doRedo;
+$("fit").onclick = fitView;
+$("save").onclick = saveSprite;
+$("revert").onclick = revertSprite;
+for (const id of ["showGrid", "showFrames", "showAnchors", "showDiff"]) $(id).onchange = () => { render(); drawPreview(); };
+$("search").oninput = buildList;
+
+$("download").onclick = () => {
+  if (!cur) return;
+  const a = document.createElement("a");
+  a.href = buf.toDataURL("image/png");
+  a.download = `${cur.name}.png`;
+  a.click();
+};
+$("upload").onclick = () => $("file").click();
+$("file").onchange = async (e) => {
+  const f = e.target.files[0];
+  if (!f || !cur) return;
+  const im = new Image();
+  im.src = URL.createObjectURL(f);
+  await im.decode();
+  if (im.naturalWidth !== iw || im.naturalHeight !== ih) {
+    toast(`that PNG is ${im.naturalWidth}×${im.naturalHeight}, this sprite is ${iw}×${ih}`, "bad");
+    return;
+  }
+  strokeStart();
+  const tmp = document.createElement("canvas");
+  tmp.width = iw; tmp.height = ih;
+  const tg = tmp.getContext("2d");
+  tg.drawImage(im, 0, 0);
+  const d = tg.getImageData(0, 0, iw, ih).data;
+  for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) {
+    const i = idx(x, y);
+    setPx(x, y, [d[i], d[i + 1], d[i + 2], d[i + 3]]);
+  }
+  strokeEnd();
+  flush(); buildPalette(); drawPreview(); render();
+  e.target.value = "";
+  toast("imported — remember to save");
+};
+
+$("animsel").onchange = () => { anim.frame = 0; anim.t = 0; syncAnimUI(); drawCompare(); };
+$("dir").oninput = (e) => { anim.dir = +e.target.value; syncAnimUI(); drawCompare(); };
+$("frame").oninput = (e) => { anim.frame = +e.target.value; anim.playing = false; $("playanim").textContent = "▶"; syncAnimUI(); drawCompare(); };
+$("pzoom").oninput = drawPreview;
+$("playanim").onclick = () => {
+  anim.playing = !anim.playing;
+  anim.t = anim.frame / Math.max(1, (curAnim() || { fps: 1 }).fps);
+  $("playanim").textContent = anim.playing ? "❚❚" : "▶";
+};
+$("gotoframe").onclick = () => {
+  const a = curAnim();
+  if (!a) return;
+  const row = a.row + (cur.dirs > 1 ? anim.dir : 0);
+  view.zoom = Math.max(4, Math.min(16, Math.floor(cv.height / cur.fh)));
+  view.ox = Math.round(cv.width / 2 - (anim.frame + .5) * cur.fw * view.zoom);
+  view.oy = Math.round(cv.height / 2 - (row + .5) * cur.fh * view.zoom);
+  render();
+};
+
+$("packsel").onchange = async (e) => {
+  if (dirty && !confirm("Discard unsaved changes?")) { e.target.value = pack; return; }
+  pack = e.target.value;
+  markDirty(false);
+  await refreshState(true);
+  await loadManifest();
+  const keep = cur && entries.find((x) => x.name === cur.name);
+  cur = null;
+  if (keep) await loadSprite(keep);
+  else render();
+  toast(`editing pack ${pack}`);
+};
+
+$("cmpsel").onchange = async (e) => { cmpPack = e.target.value; await loadCompare(); };
+
+$("setactive").onclick = async () => {
+  try {
+    await api("/api/active", { method: "POST", body: JSON.stringify({ name: pack }) });
+    await refreshState(true);
+    toast(`the game now boots with "${pack}"`, "good");
+  } catch (err) { toast(err.message, "bad"); }
+};
+
+$("play").onclick = async () => {
+  try {
+    const r = await api("/api/play", { method: "POST", body: JSON.stringify({ pack }) });
+    toast("launching: " + r.cmd, "good");
+  } catch (err) { toast(err.message, "bad"); }
+};
+
+$("newpack").onclick = () => { $("newname").value = ""; $("newdlg").showModal(); };
+$("newcancel").onclick = () => $("newdlg").close();
+$("newok").onclick = async () => {
+  const name = $("newname").value.trim();
+  if (!name) return;
+  try {
+    await api("/api/pack/new", { method: "POST", body: JSON.stringify({ name, from: $("newfrom").value }) });
+    $("newdlg").close();
+    pack = name;
+    await refreshState(true);
+    await loadManifest();
+    toast(`created pack "${name}" from ${$("newfrom").value}`, "good");
+  } catch (err) { toast(err.message, "bad"); }
+};
+
+$("delpack").onclick = async () => {
+  if (pack === basePack) return toast("the base pack is the baked art — re-export instead", "bad");
+  if (!confirm(`Delete pack "${pack}" and everything in it?`)) return;
+  try {
+    await api("/api/pack/delete", { method: "POST", body: JSON.stringify({ name: pack }) });
+    cur = null; markDirty(false);
+    await refreshState(false);
+    await loadManifest();
+    toast("pack deleted");
+  } catch (err) { toast(err.message, "bad"); }
+};
+
+// re-export dialog: pick a gear loadout to bake a player sheet for
+const GEAR = { helm: [], body: [], weapon: [] };
+function fillGearSelects() {
+  for (const e of entries) {
+    if (e.category !== "items") continue;
+    const id = e.name.replace(/^item_/, "");
+    const slot = id.startsWith("helm_") ? "helm" : id.startsWith("body_") ? "body" : "weapon";
+    GEAR[slot].push(id);
+  }
+  for (const [slot, sel] of [["helm", "exphelm"], ["body", "expbody"], ["weapon", "expweapon"]]) {
+    $(sel).innerHTML = GEAR[slot].map((id) => `<option>${id}</option>`).join("");
+  }
+}
+$("export").onclick = () => { $("exppack").textContent = pack; $("exportdlg").showModal(); };
+$("expcancel").onclick = () => $("exportdlg").close();
+$("expok").onclick = async () => {
+  $("exportdlg").close();
+  const loadout = $("expadd").checked
+    ? `${$("exphelm").value},${$("expbody").value},${$("expweapon").value}` : "";
+  toast("re-exporting… (cargo may need to build first)");
+  try {
+    const r = await api("/api/export", { method: "POST", body: JSON.stringify({ pack, loadout }) });
+    toast(r.output.trim().split("\n").pop() || "done", r.ok ? "good" : "bad");
+    await refreshState(true);
+    await loadManifest();
+    if (cur) {
+      const again = entries.find((x) => x.name === cur.name);
+      cur = null;
+      if (again) await loadSprite(again);
+    }
+  } catch (err) { toast(err.message, "bad"); }
+};
+
+// ---------------------------------------------------------------------------
+// boot
+// ---------------------------------------------------------------------------
+window.addEventListener("resize", resize);
+(async function boot() {
+  setColor(color);
+  resize();
+  try {
+    await refreshState(false);
+    await loadManifest();
+    fillGearSelects();
+    if (entries.length) await loadSprite(entries[0]);
+  } catch (e) {
+    toast(e.message + "\nRun: cargo run --release -- --export-sprites", "bad");
+  }
+})();
+</script>
+</body>
+</html>
