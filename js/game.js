@@ -26,6 +26,9 @@ const INPUT = { keys: {}, mx: VIEW_W / 2, my: VIEW_H / 2, mb: {} };
 
 window.addEventListener('keydown', function (e) {
   if (['w', 'a', 's', 'd', ' '].indexOf(e.key.toLowerCase()) >= 0) e.preventDefault();
+  if (e.key.toLowerCase() === 'g') { gearMenuToggle(); return; }
+  if (e.key === 'Escape' && GEARMENU.open) { GEARMENU.open = false; return; }
+  if (GEARMENU.open) return;
   INPUT.keys[e.key.toLowerCase()] = true;
   if (e.key === 'Enter' && G.state === 'dead') startRun();
   if (e.key.toLowerCase() === 'm') { const m2 = SFX.toggleMute(); msg(m2 ? 'MUTED' : 'SOUND ON'); }
@@ -40,6 +43,7 @@ canvas.addEventListener('mousemove', function (e) {
 });
 canvas.addEventListener('mousedown', function (e) {
   e.preventDefault();
+  if (GEARMENU.open) { if (e.button === 0) gearMenuClick(INPUT.mx, INPUT.my); return; }
   if (G.state === 'title') { startGame(); return; }
   INPUT.mb[e.button] = true;
 });
@@ -496,7 +500,8 @@ function render() {
   drawFloatingText();
   drawVignette();
   if (G.state !== 'title') {
-    drawUI();
+    if (GEARMENU.open) drawGearMenu();   // the menu replaces the HUD while it is up
+    else drawUI();
     drawCursor();
   }
 }
@@ -815,7 +820,8 @@ function drawTitle() {
   drawTextS(ctx, 'Q E R F 1 2 3 - SKILL GEMS', cx, 140, '#c8b98a', 1, 'center');
   drawTextS(ctx, 'SPACE - DASH      M - MUTE', cx, 150, '#c8b98a', 1, 'center');
   drawTextS(ctx, 'WALK OVER GEAR TO EQUIP IT', cx, 160, '#c8b98a', 1, 'center');
-  drawTextS(ctx, 'SLAY THE DAMNED. TAKE THEIR GEMS AND THEIR ARMS.', cx, 176, '#8a806c', 1, 'center');
+  drawTextS(ctx, 'G - GEAR TEST MENU', cx, 170, '#c8b98a', 1, 'center');
+  drawTextS(ctx, 'SLAY THE DAMNED. TAKE THEIR GEMS AND THEIR ARMS.', cx, 184, '#8a806c', 1, 'center');
   if (Math.floor(G.time * 2) % 2 === 0) {
     drawTextS(ctx, 'CLICK TO BEGIN', cx, 200, '#ffd24a', 2, 'center');
   }
@@ -895,7 +901,7 @@ function loop(t) {
   if (DEBUG_DEMO && G.state === 'play') demoDrive();
 
   if (G.state === 'play' || G.state === 'dead') {
-    if (G.state === 'play') update(dt);
+    if (G.state === 'play') { if (!GEARMENU.open) update(dt); }   // menu freezes the world
     else G.time += dt;
     render();
   } else {

@@ -24,6 +24,7 @@ python3 -m http.server 8000
 | `RMB Q E R F 1 2 3` | Skill gem slots              |
 | `Space`          | Dash (brief invulnerability)    |
 | Walk over gear   | Equip it (the old piece drops)  |
+| `G`              | Gear test menu (`Esc` closes)   |
 | `M`              | Mute                            |
 | `Enter`          | Resurrect after death           |
 
@@ -44,6 +45,14 @@ Weapons decide what your default attack *is*:
 - **Bows** — draw, hold and loose a piercing arrow
 - **Crossbows** — hard-hitting snap shots with recoil, then a reload once the
   magazine runs dry (the HUD shows bolts remaining)
+
+### Gear test menu
+
+Press `G` in-game for a menu listing every modular component — all helmets, body
+armours and weapons — with its icon, tier colour and stats. Clicking one drops it
+at your feet and closes the menu, so any piece can be tried on in a couple of
+seconds. The world is frozen while the menu is open, and the gear you are
+currently wearing is outlined in gold.
 
 ## Skill gems
 
