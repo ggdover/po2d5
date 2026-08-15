@@ -181,6 +181,84 @@ pub fn derive_weapon_icons(sheets: &mut Sheets, ov: &Overrides) -> usize {
     n
 }
 
+/// Where a weapon's icon currently comes from. Told apart by pixels, since
+/// that is all a pack holds: an icon that is exactly what the game bakes, or
+/// exactly what its painted weapon derives to, is following the weapon —
+/// anything else is somebody's own drawing and is left alone.
+pub fn icon_state(ov: &Overrides, it: &Item) -> &'static str {
+    let painted = weapon_sprite(ov, &format!("weapon_{}", it.id), &it.art);
+    let icon = ov.images.get(&format!("item_{}", it.id));
+    let is_pristine = match icon {
+        None => true,
+        Some(c) => c.px == bake_item_icon(it).img.px,
+    };
+    match (painted, is_pristine) {
+        (None, true) => "plain",
+        (None, false) => "custom",
+        (Some(w), true) => {
+            let _ = w;
+            "derived"
+        }
+        (Some(w), false) => {
+            let derived = bake_item_icon_from(it, Some(&w));
+            if icon.map(|c| c.px == derived.img.px).unwrap_or(false) {
+                "derived"
+            } else {
+                "custom"
+            }
+        }
+    }
+}
+
+/// A one-line-per-weapon report the editor reads to label its icons.
+pub fn icon_status_json(pack: &str) -> String {
+    let ov = load_pack(pack);
+    let rows: Vec<String> = items()
+        .iter()
+        .filter(|it| it.slot == SlotKind::Weapon)
+        .map(|it| {
+            let painted = weapon_sprite(ov_ref(&ov), &format!("weapon_{}", it.id), &it.art).is_some();
+            format!(
+                r#"{{"id":"{}","icon":"item_{}","weapon":"weapon_{}","weapon_painted":{},"state":"{}"}}"#,
+                it.id,
+                it.id,
+                it.id,
+                painted,
+                icon_state(&ov, it)
+            )
+        })
+        .collect();
+    format!(
+        "{{\"pack\":\"{}\",\"items\":[{}]}}",
+        json_escape(pack),
+        rows.join(",")
+    )
+}
+
+fn ov_ref(ov: &Overrides) -> &Overrides {
+    ov
+}
+
+/// Hand an icon back to its weapon: rewrite it as the derivation of the painted
+/// weapon, or as the plain baked icon when there is no painting to follow.
+pub fn icon_follow(pack: &str, item_id: &str) -> Result<String, String> {
+    let ov = load_pack(pack);
+    let it = items()
+        .iter()
+        .find(|i| i.id == item_id && i.slot == SlotKind::Weapon)
+        .ok_or_else(|| format!("no weapon called '{item_id}'"))?;
+    let painted = weapon_sprite(&ov, &format!("weapon_{}", it.id), &it.art);
+    let art = bake_item_icon_from(it, painted.as_ref());
+    write_png(
+        &art.img,
+        &pack_dir(pack).join(format!("item_{}.png", it.id)),
+    )?;
+    Ok(match painted {
+        Some(_) => format!("item_{} now follows weapon_{}", it.id, it.id),
+        None => format!("item_{} reset to the baked icon", it.id),
+    })
+}
+
 /// The same, written into the pack, so the editor and the game agree on disk.
 pub fn sync_weapon_icons(pack: &str) -> Result<usize, String> {
     let ov = load_pack(pack);

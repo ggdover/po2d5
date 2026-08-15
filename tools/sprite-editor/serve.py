@@ -18,6 +18,9 @@ assets/sprites/active (or the one passed to --pack).
   POST   /api/pack/delete           {"name":"v2"}
   POST   /api/active                {"name":"v2"} pick the pack the game boots
   POST   /api/export                {"pack":"base","loadout":"helm_iron,..."}
+  GET    /api/icon-status?pack=P    where each weapon icon comes from
+  POST   /api/icon-follow           {"pack":"base","item":"axe_carnage"} hand an
+                                    icon back to its weapon sprite
   POST   /api/sync-icons            {"pack":"base"} point weapon icons at the
                                     weapon sprites they were painted from
   POST   /api/loadout               {"pack":"base","loadout":"axe_carnage"}
@@ -171,6 +174,18 @@ class Handler(BaseHTTPRequestHandler):
             ]
             return self.send_json({"a": a, "b": b, "changed": changed})
 
+        if path == "/api/icon-status":
+            pack = self.pack_arg()
+            cmd = ["cargo", "run", "--release", "-q", "--", "--icon-status", "--pack", pack]
+            try:
+                r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=1800)
+                line = next((l for l in r.stdout.splitlines() if l.startswith("{")), "")
+                if not line:
+                    return self.send_json({"error": (r.stdout + r.stderr)[-300:]}, 500)
+                return self.send_bytes(200, line.encode(), "application/json")
+            except Exception as e:  # noqa: BLE001
+                return self.send_json({"error": str(e)}, 500)
+
         m = SPRITE_RE.match(path)
         if m:
             pack = self.pack_arg()
@@ -266,6 +281,20 @@ class Handler(BaseHTTPRequestHandler):
             cmd = ["cargo", "run", "--release", "--", "--export-sprites", "--pack", pack]
             if loadout:
                 cmd += ["--loadout", loadout]
+            try:
+                r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=1800)
+                return self.send_json(
+                    {"ok": r.returncode == 0, "output": (r.stdout + r.stderr)[-4000:]}
+                )
+            except Exception as e:  # noqa: BLE001
+                return self.send_json({"ok": False, "output": str(e)}, 500)
+
+        if path == "/api/icon-follow":
+            pack = body.get("pack") or BASE
+            it = (body.get("item") or "").strip()
+            if not safe(pack) or not safe(it):
+                return self.send_json({"error": "bad pack or item"}, 400)
+            cmd = ["cargo", "run", "--release", "-q", "--", "--icon-follow", it, "--pack", pack]
             try:
                 r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=1800)
                 return self.send_json(

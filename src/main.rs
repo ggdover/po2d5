@@ -70,6 +70,10 @@ struct Flags {
     force: bool,
     /// rewrite weapon icons in a pack from their painted weapon sprites
     sync_icons: bool,
+    /// print where each weapon's icon currently comes from
+    icon_status: bool,
+    /// hand one weapon's icon back to its weapon sprite
+    icon_follow: Option<String>,
 }
 
 fn parse_flags() -> Flags {
@@ -104,6 +108,8 @@ fn parse_flags() -> Flags {
             "add-loadout" => f.add_loadout = next_value(&mut i),
             "force" => f.force = true,
             "sync-icons" => f.sync_icons = true,
+            "icon-status" => f.icon_status = true,
+            "icon-follow" => f.icon_follow = next_value(&mut i),
             _ => {}
         }
         i += 1;
@@ -155,6 +161,25 @@ enum AppState {
 
 fn main() {
     let flags = parse_flags();
+    if flags.icon_status || flags.icon_follow.is_some() {
+        let pack = flags
+            .pack
+            .clone()
+            .or_else(sprite_assets::active_pack)
+            .unwrap_or_else(|| sprite_assets::BASE_PACK.to_string());
+        if let Some(id) = &flags.icon_follow {
+            match sprite_assets::icon_follow(&pack, id) {
+                Ok(msg) => println!("{msg}"),
+                Err(e) => {
+                    eprintln!("icon-follow failed: {e}");
+                    std::process::exit(1);
+                }
+            }
+        } else {
+            println!("{}", sprite_assets::icon_status_json(&pack));
+        }
+        return;
+    }
     if flags.sync_icons {
         let pack = flags
             .pack

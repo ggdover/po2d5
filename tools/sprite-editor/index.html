@@ -272,6 +272,7 @@ let buf = document.createElement("canvas"), bctx = buf.getContext("2d", { willRe
 let cmpData = null, cmpBuf = document.createElement("canvas");
 let cmpCtx = cmpBuf.getContext("2d", { willReadFrequently: true });
 let diffSet = new Set();                       // sprite names that differ from base
+let iconState = {};                            // weapon id -> where its icon comes from
 let view = { zoom: 4, ox: 0, oy: 0 };
 let tool = "pencil", color = [255, 210, 74, 255], scope = "image";
 let undoStack = [], redoStack = [], dirty = false;
@@ -471,7 +472,17 @@ async function loadManifest() {
   const m = await api(`/api/manifest?pack=${encodeURIComponent(pack)}`);
   entries = m.entries;
   await refreshDiff();
+  await refreshIconState();
   buildList();
+}
+
+/** Ask the game where each weapon icon currently comes from. */
+async function refreshIconState() {
+  iconState = {};
+  try {
+    const d = await api(`/api/icon-status?pack=${encodeURIComponent(pack)}`);
+    for (const r of d.items) iconState[r.id] = r;
+  } catch (e) { /* the game may not have been built yet */ }
 }
 
 async function refreshDiff() {
@@ -551,7 +562,9 @@ async function saveSprite() {
         if (line) toast(line);
       } catch (e) { toast("icon sync failed: " + e.message, "bad"); }
     }
+    await refreshIconState();
     await refreshDiff(); buildList();
+    buildInfo();
   } catch (e) { toast("save failed: " + e.message, "bad"); }
 }
 
@@ -602,10 +615,19 @@ function buildInfo() {
     parts.push(`anchor ${cur.ax},${cur.ay}`);
   }
   if (cur.loadout) parts.push(`loadout ${cur.loadout.helm} / ${cur.loadout.body} / ${cur.loadout.weapon}`);
-  if (cur.category === "items") {
-    parts.push(`<span class="dim">the inventory icon only. To change the weapon
-      in the exile's hands, paint its <b>weapons/</b> sprite; to change the
-      armour, paint the character sheet (<b>+ gear sheet</b>).</span>`);
+  const wid = cur.category === "items" ? cur.name.replace(/^item_/, "") : null;
+  const st = wid ? iconState[wid] : null;
+  if (cur.category === "items" && !st) {
+    parts.push(`<span class="dim">the inventory icon only. To change the armour
+      on the character, paint the character sheet (<b>+ gear sheet</b>).</span>`);
+  }
+  if (st) {
+    const where = {
+      plain: `drawn by the game — paint <b>weapon_${wid}</b> and this icon follows it`,
+      derived: `<b>following weapon_${wid}</b> — it is that painting, in the icon's pose`,
+      custom: `<b>hand-painted</b>, so it overrides weapon_${wid}`,
+    }[st.state];
+    parts.push(`<span class="dim">${where}</span>`);
   }
   if (cur.category === "weapons") {
     parts.push(`<span class="dim">paint this once and the game stamps it onto
@@ -616,6 +638,26 @@ function buildInfo() {
       <b>+ gear sheet</b> → re-bake.</span>`);
   }
   $("info").innerHTML = parts.join("<br>");
+  if (st && st.state === "custom") {
+    const b = document.createElement("button");
+    b.textContent = "follow the weapon sprite";
+    b.title = "Redraw this icon from weapon_" + wid + ", discarding the painting on the icon";
+    b.style.marginTop = "6px";
+    b.onclick = async () => {
+      if (!confirm(`Redraw item_${wid} from weapon_${wid}?\nThe painting on the icon is discarded.`)) return;
+      try {
+        const r = await api("/api/icon-follow",
+          { method: "POST", body: JSON.stringify({ pack, item: wid }) });
+        toast(r.output.trim().split("\n").pop() || "done", r.ok ? "good" : "bad");
+        await refreshIconState();
+        await refreshDiff();
+        const again = entries.find((e) => e.name === `item_${wid}`);
+        cur = null;
+        if (again) await loadSprite(again);
+      } catch (e) { toast(e.message, "bad"); }
+    };
+    $("info").appendChild(b);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1206,7 +1248,9 @@ window.addEventListener("resize", resize);
     await refreshState(false);
     await loadManifest();
     fillGearSelects();
-    if (entries.length) await loadSprite(entries[0]);
+    const want = new URLSearchParams(location.search).get("sprite");
+    const first = (want && entries.find((e) => e.name === want)) || entries[0];
+    if (entries.length) await loadSprite(first);
   } catch (e) {
     toast(e.message + "\nRun: cargo run --release -- --export-sprites", "bad");
   }

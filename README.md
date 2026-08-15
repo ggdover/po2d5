@@ -202,6 +202,13 @@ what is lying on the ground is what the exile swings. An icon you painted by
 hand is never overwritten — your drawing beats a derived one — and
 `--sync-icons` redoes the derivation for a whole pack.
 
+Selecting a weapon's icon says which of those it is: *drawn by the game*,
+*following weapon_x*, or *hand-painted, so it overrides weapon_x* — and in that
+last case a **follow the weapon sprite** button hands it back. Keeping the icon
+editable is worth it because the derived one is a rotated downscale: it loses
+single-pixel detail like a blade highlight or the white centre of a staff's orb,
+which a 16x16 drawn by hand can keep. `--icon-status` prints the same report.
+
 After painting, re-bake the character sheets that use the weapon: **+ gear
 sheet** with the re-bake box ticked, or `--add-loadout <gear> --force`.
 
