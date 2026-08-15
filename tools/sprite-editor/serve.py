@@ -18,6 +18,8 @@ assets/sprites/active (or the one passed to --pack).
   POST   /api/pack/delete           {"name":"v2"}
   POST   /api/active                {"name":"v2"} pick the pack the game boots
   POST   /api/export                {"pack":"base","loadout":"helm_iron,..."}
+  POST   /api/sync-icons            {"pack":"base"} point weapon icons at the
+                                    weapon sprites they were painted from
   POST   /api/loadout               {"pack":"base","loadout":"axe_carnage"}
                                     adds a player sheet for that gear, and
                                     touches nothing else in the pack
@@ -264,6 +266,19 @@ class Handler(BaseHTTPRequestHandler):
             cmd = ["cargo", "run", "--release", "--", "--export-sprites", "--pack", pack]
             if loadout:
                 cmd += ["--loadout", loadout]
+            try:
+                r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=1800)
+                return self.send_json(
+                    {"ok": r.returncode == 0, "output": (r.stdout + r.stderr)[-4000:]}
+                )
+            except Exception as e:  # noqa: BLE001
+                return self.send_json({"ok": False, "output": str(e)}, 500)
+
+        if path == "/api/sync-icons":
+            pack = body.get("pack") or BASE
+            if not safe(pack):
+                return self.send_json({"error": "bad pack name"}, 400)
+            cmd = ["cargo", "run", "--release", "--", "--sync-icons", "--pack", pack]
             try:
                 r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=1800)
                 return self.send_json(

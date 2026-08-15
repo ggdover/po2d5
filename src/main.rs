@@ -68,6 +68,8 @@ struct Flags {
     add_loadout: Option<String>,
     /// let `--add-loadout` re-bake a sheet the pack already has
     force: bool,
+    /// rewrite weapon icons in a pack from their painted weapon sprites
+    sync_icons: bool,
 }
 
 fn parse_flags() -> Flags {
@@ -101,6 +103,7 @@ fn parse_flags() -> Flags {
             "loadout" => f.loadout = next_value(&mut i),
             "add-loadout" => f.add_loadout = next_value(&mut i),
             "force" => f.force = true,
+            "sync-icons" => f.sync_icons = true,
             _ => {}
         }
         i += 1;
@@ -152,6 +155,21 @@ enum AppState {
 
 fn main() {
     let flags = parse_flags();
+    if flags.sync_icons {
+        let pack = flags
+            .pack
+            .clone()
+            .or_else(sprite_assets::active_pack)
+            .unwrap_or_else(|| sprite_assets::BASE_PACK.to_string());
+        match sprite_assets::sync_weapon_icons(&pack) {
+            Ok(n) => println!("{n} weapon icon(s) in {pack} now match their painted weapon"),
+            Err(e) => {
+                eprintln!("sync-icons failed: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if flags.export_sprites || flags.add_loadout.is_some() {
         export_sprites(&flags);
         return;
@@ -262,10 +280,15 @@ fn setup(
     if let Some(pack) = flags.pack.clone().or_else(sprite_assets::active_pack) {
         let ov = sprite_assets::load_pack(&pack);
         let mut n = sprite_assets::apply_overrides(&mut sheets, &ov);
+        // a painted weapon supplies its own icon, unless the icon was painted too
+        let icons = sprite_assets::derive_weapon_icons(&mut sheets, &ov);
         sheets.overrides = ov;
         // player sheets are baked per loadout, so they take their override as
         // they come out of the baker — including the ones already cached
         n += sprite_assets::refresh_player_sheets(&mut sheets, &items::Equipment::starter());
+        if icons > 0 {
+            info!("sprite pack '{pack}': {icons} weapon icon(s) taken from painted weapons");
+        }
         info!("sprite pack '{pack}': {n} sprites loaded");
     }
     let mut g = game::new_game(&sheets, flags.demo);

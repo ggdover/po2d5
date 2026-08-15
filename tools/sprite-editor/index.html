@@ -542,8 +542,16 @@ async function saveSprite() {
     await api(`/sprite/${cur.name}.png?pack=${encodeURIComponent(pack)}`,
       { method: "PUT", body: blob });
     markDirty(false);
-    await refreshDiff(); buildList();
     toast(`saved ${cur.name} → ${pack}`, "good");
+    // a painted weapon also supplies its own icon, so keep the two in step
+    if (cur.category === "weapons") {
+      try {
+        const r = await api("/api/sync-icons", { method: "POST", body: JSON.stringify({ pack }) });
+        const line = r.output.trim().split("\n").pop();
+        if (line) toast(line);
+      } catch (e) { toast("icon sync failed: " + e.message, "bad"); }
+    }
+    await refreshDiff(); buildList();
   } catch (e) { toast("save failed: " + e.message, "bad"); }
 }
 
@@ -603,8 +611,9 @@ function buildInfo() {
     parts.push(`<span class="dim">paint this once and the game stamps it onto
       the grip in every frame and facing, rotating it with the swing. The grip
       is the anchor (turn <b>anchors</b> on); a bow's string and arrow, and a
-      swing's smear, keep being drawn by the game. Re-bake the character sheets
-      that use it with <b>+ gear sheet</b> → re-bake.</span>`);
+      swing's smear, keep being drawn by the game. Saving also redraws this
+      weapon's item icon to match. Re-bake the character sheets that use it with
+      <b>+ gear sheet</b> → re-bake.</span>`);
   }
   $("info").innerHTML = parts.join("<br>");
 }

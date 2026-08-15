@@ -93,6 +93,8 @@ The JS build's `?query` flags, as command line arguments:
 - `--demo` — self-playing demo (grants all gems, spawns packs, auto-fights)
 - `--demo --warp 30` — simulate 30 seconds instantly before rendering
 - `--sheets` — spritesheet inspector
+- `--pack <name>` — run on an art pack; `--loadout helm_iron,body_plate,axe_reaver`
+  starts wearing that gear
 - `--shot out.png` — save a screenshot and quit (headless QA)
 
 ## How it is put together
@@ -193,6 +195,12 @@ the drawn-from-geometry weapon does — chunky shapes hold up best. And an
 untouched reference pose is ignored: every pack ships one, and stamping a
 rotated copy of the weapon the game was going to draw anyway would only make it
 worse, so the game keeps drawing it until you actually paint over it.
+
+The **item icon follows the weapon**: save a `weapon_*` sprite and its `item_*`
+icon is redrawn from that same painting, put into the pose the icon uses, so
+what is lying on the ground is what the exile swings. An icon you painted by
+hand is never overwritten — your drawing beats a derived one — and
+`--sync-icons` redoes the derivation for a whole pack.
 
 After painting, re-bake the character sheets that use the weapon: **+ gear
 sheet** with the re-bake box ticked, or `--add-loadout <gear> --force`.

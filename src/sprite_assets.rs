@@ -22,8 +22,9 @@ use crate::canvas::Canvas;
 use crate::items::{item, items, Equipment, Item, ItemId, SlotKind, WpnArt};
 use crate::skills::{gem, GEM_ORDER};
 use crate::sprites::{
-    actor_def, bake_item_icon, bake_weapon_sprite, ActorDef, ActorKind, Anim, AnimId, PropKind,
-    Sheet, Sheets, PROP_KINDS, WPN_GRIP_X, WPN_GRIP_Y, WPN_SPRITE_H, WPN_SPRITE_W,
+    actor_def, bake_item_icon, bake_item_icon_from, bake_weapon_sprite, ActorDef, ActorKind, Anim,
+    AnimId, Art, PropKind, Sheet, Sheets, PROP_KINDS, WPN_GRIP_X, WPN_GRIP_Y, WPN_SPRITE_H,
+    WPN_SPRITE_W,
 };
 use crate::util::Rgba;
 use std::collections::HashMap;
@@ -146,6 +147,55 @@ pub fn weapon_sprite(ov: &Overrides, name: &str, art: &WpnArt) -> Option<Canvas>
         px: c.px.clone(),
         alpha: 1.0,
     })
+}
+
+/// True when a pack's icon for this item is still exactly what the game bakes,
+/// i.e. nobody has painted it.
+fn icon_is_untouched(ov: &Overrides, it: &Item) -> bool {
+    match ov.images.get(&format!("item_{}", it.id)) {
+        None => true,
+        Some(c) => c.px == bake_item_icon(it).img.px,
+    }
+}
+
+/// The icon a weapon should have in this pack: its painting, if it has one.
+fn derived_icon(ov: &Overrides, it: &Item) -> Option<Art> {
+    let painted = weapon_sprite(ov, &format!("weapon_{}", it.id), &it.art)?;
+    icon_is_untouched(ov, it).then(|| bake_item_icon_from(it, Some(&painted)))
+}
+
+/// Point every weapon icon at the weapon that is actually swung, so the thing
+/// on the ground matches the thing in the exile's hands. An icon somebody
+/// painted by hand is left alone — their drawing beats a derived one.
+pub fn derive_weapon_icons(sheets: &mut Sheets, ov: &Overrides) -> usize {
+    let mut n = 0;
+    for (i, it) in items().iter().enumerate() {
+        if it.slot != SlotKind::Weapon {
+            continue;
+        }
+        if let Some(art) = derived_icon(ov, it) {
+            sheets.item_icons[i] = art;
+            n += 1;
+        }
+    }
+    n
+}
+
+/// The same, written into the pack, so the editor and the game agree on disk.
+pub fn sync_weapon_icons(pack: &str) -> Result<usize, String> {
+    let ov = load_pack(pack);
+    let dir = pack_dir(pack);
+    let mut n = 0;
+    for it in items().iter() {
+        if it.slot != SlotKind::Weapon {
+            continue;
+        }
+        if let Some(art) = derived_icon(&ov, it) {
+            write_png(&art.img, &dir.join(format!("item_{}.png", it.id)))?;
+            n += 1;
+        }
+    }
+    Ok(n)
 }
 
 /// The player's sheet is baked per gear combination, so it is named per gear

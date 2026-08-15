@@ -2155,6 +2155,13 @@ fn bake_orb_pickup(color: Rgba) -> Art {
 
 // -- item icons: the same shapes the actor wears, drawn small ------------------
 pub fn bake_item_icon(it: &Item) -> Art {
+    bake_item_icon_from(it, None)
+}
+
+/// The icon for an item. Given a painted weapon, the icon is that painting —
+/// scaled and turned into the pose the icon uses — so the thing on the ground
+/// and in the panel is the same weapon the exile swings.
+pub fn bake_item_icon_from(it: &Item, painted: Option<&Canvas>) -> Art {
     let mut g = Canvas::new(16, 16);
     match it.slot {
         SlotKind::Weapon => {
@@ -2163,7 +2170,59 @@ pub fn bake_item_icon(it: &Item) -> Art {
                 len: it.art.len * scale,
                 ..it.art
             };
-            if it.art.class == WClass::Bow || it.art.class == WClass::Crossbow {
+            let ranged = it.art.class == WClass::Bow || it.art.class == WClass::Crossbow;
+            let (gx, gy, ang) = if ranged {
+                (4.0, 8.0, 0.0)
+            } else {
+                (3.0, 13.0, -PI / 4.0)
+            };
+            if let Some(spr) = painted {
+                // the same stamp the character sheet makes, at icon size
+                g.blit_transform(
+                    spr,
+                    0,
+                    0,
+                    spr.w,
+                    spr.h,
+                    gx,
+                    gy,
+                    ang,
+                    scale,
+                    scale,
+                    WPN_GRIP_X * scale,
+                    WPN_GRIP_Y * scale,
+                );
+                // and the parts the game keeps drawing: string, arrow, bolt
+                draw_weapon_shape(
+                    &mut g,
+                    &w2,
+                    gx,
+                    gy,
+                    ang,
+                    None,
+                    &WOpts {
+                        draw: if it.art.class == WClass::Crossbow {
+                            1.0
+                        } else if ranged {
+                            0.35
+                        } else {
+                            0.0
+                        },
+                        skew: 1.0,
+                        head_side: 1.0,
+                        body_from_sprite: true,
+                        canonical: true,
+                        ..Default::default()
+                    },
+                );
+                g.outline(OUTLINE_COL);
+                return Art {
+                    img: g,
+                    ax: 8.0,
+                    ay: 14.0,
+                };
+            }
+            if ranged {
                 draw_weapon_shape(
                     &mut g,
                     &w2,
