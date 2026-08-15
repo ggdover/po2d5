@@ -240,11 +240,17 @@
     per gear combination — separate from the little item icons. Pick a
     combination to bake its sheet into <b id="gearpack"></b>; nothing else in the
     pack is touched.
+    <br><br>The gear on the character is drawn by geometry, frame by frame, so a
+    <i>shape</i> painted into an item icon cannot carry over — but its
+    <b>colours do</b>: the sheet is baked using whatever you repainted the
+    icons of these pieces to. Paint the sheet itself for anything more.
     <br><br>Play with <code>--loadout</code> set to the same gear to see it.
   </div>
   <div class="row" style="margin-top:8px">
     <select id="gearhelm"></select><select id="gearbody"></select><select id="gearweapon"></select>
   </div>
+  <div class="row"><label class="chk"><input type="checkbox" id="gearforce">
+    re-bake it if the pack already has this sheet (discards painting on it)</label></div>
   <div class="row" style="justify-content:flex-end;margin-top:10px">
     <button id="gearcancel">cancel</button>
     <button id="gearok" class="go">add sheet</button>
@@ -588,6 +594,11 @@ function buildInfo() {
     parts.push(`anchor ${cur.ax},${cur.ay}`);
   }
   if (cur.loadout) parts.push(`loadout ${cur.loadout.helm} / ${cur.loadout.body} / ${cur.loadout.weapon}`);
+  if (cur.category === "items") {
+    parts.push(`<span class="dim">icon only — worn gear is drawn on the
+      character sheet, which re-bakes in the colours you paint here
+      (<b>+ gear sheet</b>)</span>`);
+  }
   $("info").innerHTML = parts.join("<br>");
 }
 
@@ -1155,9 +1166,10 @@ $("gearcancel").onclick = () => $("geardlg").close();
 $("gearok").onclick = async () => {
   $("geardlg").close();
   const loadout = `${$("gearhelm").value},${$("gearbody").value},${$("gearweapon").value}`;
+  const force = $("gearforce").checked;
   toast("baking the sheet for " + loadout + "…");
   try {
-    const r = await api("/api/loadout", { method: "POST", body: JSON.stringify({ pack, loadout }) });
+    const r = await api("/api/loadout", { method: "POST", body: JSON.stringify({ pack, loadout, force }) });
     toast(r.output.trim().split("\n").pop() || "done", r.ok ? "good" : "bad");
     await loadManifest();
     // jump straight to the sheet that was just added

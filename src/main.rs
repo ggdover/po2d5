@@ -66,6 +66,8 @@ struct Flags {
     /// bake the player sheet for one gear loadout into a pack, leaving every
     /// sprite already in that pack untouched
     add_loadout: Option<String>,
+    /// let `--add-loadout` re-bake a sheet the pack already has
+    force: bool,
 }
 
 fn parse_flags() -> Flags {
@@ -98,6 +100,7 @@ fn parse_flags() -> Flags {
             "pack" => f.pack = next_value(&mut i),
             "loadout" => f.loadout = next_value(&mut i),
             "add-loadout" => f.add_loadout = next_value(&mut i),
+            "force" => f.force = true,
             _ => {}
         }
         i += 1;
@@ -205,8 +208,11 @@ fn export_sprites(flags: &Flags) {
 
     // --add-loadout only adds the one sheet, so art already painted survives
     if let Some(spec) = &flags.add_loadout {
+        // load the pack first, so a sheet baked now picks up the palette of any
+        // item icon that has been repainted in it
+        sheets.overrides = sprite_assets::load_pack(&pack);
         match sprite_assets::parse_loadout(spec) {
-            Some(eq) => match sprite_assets::add_loadout(&mut sheets, &pack, &eq) {
+            Some(eq) => match sprite_assets::add_loadout(&mut sheets, &pack, &eq, flags.force) {
                 Ok(msg) => println!("{msg}"),
                 Err(e) => {
                     eprintln!("add-loadout failed: {e}");

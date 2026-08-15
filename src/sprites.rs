@@ -2682,7 +2682,10 @@ impl Sheets {
         if self.player_sheets.contains_key(&key) {
             return;
         }
-        let mut sheet = bake_actor(&player_actor_def(eq));
+        let mut def = player_actor_def(eq);
+        // a repainted item icon re-tints the gear it belongs to
+        crate::sprite_assets::apply_icon_palettes(&mut def, eq, &self.overrides);
+        let mut sheet = bake_actor(&def);
         crate::sprite_assets::apply_player_override(&mut sheet, eq, &self.overrides);
         self.player_sheets.insert(key, sheet);
         self.player_lru.push(key);

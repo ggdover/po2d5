@@ -278,6 +278,8 @@ class Handler(BaseHTTPRequestHandler):
             if not safe(pack) or not loadout:
                 return self.send_json({"error": "bad pack or loadout"}, 400)
             cmd = ["cargo", "run", "--release", "--", "--add-loadout", loadout, "--pack", pack]
+            if body.get("force"):
+                cmd.append("--force")
             try:
                 r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=1800)
                 return self.send_json(

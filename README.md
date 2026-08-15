@@ -185,6 +185,12 @@ gear combination it is stored per combination: `actor_player` is the starter kit
 anything else is `actor_player__<helm>__<body>__<weapon>`. Painting an axe icon
 does not change the axe in the exile's hands, and vice versa.
 
+Colours cross that line automatically: a character sheet is baked using whatever
+you repainted the icons of the worn pieces to, so re-tinting an axe icon
+re-tints the axe in the exile's hands. A *shape* painted into a 16x16 icon
+cannot cross it — the gear on the character is drawn by geometry at 8 facings,
+frame by frame — so for anything beyond a re-tint, paint the character sheet.
+
 Only the starter sheet is exported by default, so bake the combination you want
 before you can paint it — **+ gear sheet** in the editor, or:
 
@@ -195,7 +201,9 @@ cargo run --release -- --loadout axe_carnage              # play wearing it
 
 `--add-loadout` only writes the sheet it is asked for and leaves everything else
 in the pack alone, so it is safe on a pack you have painted — unlike
-`--export-sprites`, which re-bakes the lot. Slots left out of a loadout fall back
+`--export-sprites`, which re-bakes the lot. A sheet that already exists is left
+as it is; add `--force` (or tick the box in the dialog) to re-bake it, which is
+how a sheet picks up a palette you repainted after baking it. Slots left out of a loadout fall back
 to the starter kit, so `axe_carnage` means hood + rags + cleaver.
 
 Packs are gitignored — re-export `base` any time, and `git add -f` a pack you

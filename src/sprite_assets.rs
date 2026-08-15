@@ -19,9 +19,10 @@
 // ---------------------------------------------------------------------------
 
 use crate::canvas::Canvas;
-use crate::items::{item, Equipment, ItemId};
+use crate::items::{item, Equipment, Item, ItemId, SlotKind};
 use crate::skills::{gem, GEM_ORDER};
-use crate::sprites::{Anim, AnimId, PropKind, Sheet, Sheets, PROP_KINDS};
+use crate::sprites::{bake_item_icon, ActorDef, Anim, AnimId, PropKind, Sheet, Sheets, PROP_KINDS};
+use crate::util::Rgba;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -604,6 +605,138 @@ pub fn refresh_player_sheets(sheets: &mut Sheets, eq: &Equipment) -> usize {
     usize::from(sheets.overrides.images.contains_key(&player_slot_name(eq)))
 }
 
+// ---------------------------------------------------------------------------
+// palette carry-over
+//
+// An item's icon is baked from the same handful of colours the character sheet
+// draws that piece of gear with, so a recoloured icon tells us what the wearer
+// should be recoloured to. The shape someone paints into a 16x16 icon cannot
+// carry — the gear on the character is drawn by geometry, frame by frame — but
+// the palette can, and that is most of what a re-skin is.
+// ---------------------------------------------------------------------------
+
+/// The colours an item's icon is drawn with, paired with where they live.
+fn art_colors(it: &Item) -> Vec<Rgba> {
+    let mut v = Vec::new();
+    match it.slot {
+        SlotKind::Weapon => {
+            v.extend([it.art.steel, it.art.edge, it.art.wood, it.art.trim]);
+            if let Some(g) = it.art.glow {
+                v.push(g);
+            }
+        }
+        SlotKind::Helm | SlotKind::Body => {
+            for c in [
+                it.pal.cloth,
+                it.pal.cloth_d,
+                it.pal.sleeve,
+                it.pal.belt,
+                it.pal.trim,
+                it.pal.hood,
+                it.pal.hood_d,
+                it.pal.eyes,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                v.push(c);
+            }
+        }
+    }
+    v.dedup();
+    v
+}
+
+/// Work out what each of an item's colours was repainted to, by looking at the
+/// pixels the freshly baked icon drew in that colour. A colour only counts as
+/// remapped when most of its pixels agree, so touching up a few pixels does not
+/// drag the whole piece of gear with it.
+pub fn icon_palette_shift(it: &Item, edited: &Canvas) -> Vec<(Rgba, Rgba)> {
+    let pristine = bake_item_icon(it);
+    if pristine.img.w != edited.w || pristine.img.h != edited.h {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for src in art_colors(it) {
+        let mut votes: HashMap<[u8; 3], usize> = HashMap::new();
+        let mut total = 0usize;
+        for i in (0..pristine.img.px.len()).step_by(4) {
+            let p = &pristine.img.px[i..i + 4];
+            if p[3] == 0 || p[0] != src[0] || p[1] != src[1] || p[2] != src[2] {
+                continue;
+            }
+            total += 1;
+            let e = &edited.px[i..i + 4];
+            if e[3] > 0 {
+                *votes.entry([e[0], e[1], e[2]]).or_default() += 1;
+            }
+        }
+        if total == 0 {
+            continue;
+        }
+        if let Some((col, n)) = votes.into_iter().max_by_key(|(_, n)| *n) {
+            let changed = col != [src[0], src[1], src[2]];
+            if changed && n * 2 >= total {
+                out.push((src, [col[0], col[1], col[2], 255]));
+            }
+        }
+    }
+    out
+}
+
+fn mapped(c: Rgba, map: &[(Rgba, Rgba)]) -> Rgba {
+    for (from, to) in map {
+        if from[0] == c[0] && from[1] == c[1] && from[2] == c[2] {
+            return [to[0], to[1], to[2], c[3]];
+        }
+    }
+    c
+}
+
+/// Fold every worn piece's repainted icon into the definition the character
+/// sheet is about to be baked from. Each piece only recolours its own part of
+/// the actor, so a re-tinted axe cannot bleed into the armour.
+pub fn apply_icon_palettes(def: &mut ActorDef, eq: &Equipment, ov: &Overrides) {
+    for slot in [SlotKind::Helm, SlotKind::Body, SlotKind::Weapon] {
+        let it = item(eq.get(slot));
+        let Some(edited) = ov.images.get(&format!("item_{}", it.id)) else {
+            continue;
+        };
+        let map = icon_palette_shift(it, edited);
+        if map.is_empty() {
+            continue;
+        }
+        match slot {
+            SlotKind::Weapon => {
+                if let Some(w) = def.wpn.as_mut() {
+                    w.steel = mapped(w.steel, &map);
+                    w.edge = mapped(w.edge, &map);
+                    w.wood = mapped(w.wood, &map);
+                    w.trim = mapped(w.trim, &map);
+                    w.glow = w.glow.map(|g| mapped(g, &map));
+                }
+            }
+            SlotKind::Helm => {
+                def.pal.hood = mapped(def.pal.hood, &map);
+                def.pal.hood_d = mapped(def.pal.hood_d, &map);
+                def.pal.eyes = mapped(def.pal.eyes, &map);
+                if it.pal.trim.is_some() {
+                    def.pal.trim = mapped(def.pal.trim, &map);
+                }
+            }
+            SlotKind::Body => {
+                def.pal.cloth = mapped(def.pal.cloth, &map);
+                def.pal.cloth_d = mapped(def.pal.cloth_d, &map);
+                def.pal.sleeve = mapped(def.pal.sleeve, &map);
+                def.pal.belt = def.pal.belt.map(|b| mapped(b, &map));
+                if it.pal.trim.is_some() {
+                    def.pal.trim = mapped(def.pal.trim, &map);
+                }
+            }
+        }
+    }
+}
+
 /// A player sheet just came out of the baker — if the active pack has art for
 /// this loadout, swap it in.
 pub fn apply_player_override(sheet: &mut Sheet, eq: &Equipment, ov: &Overrides) {
@@ -622,19 +755,33 @@ pub fn describe_pack(pack: &str, count: usize) -> String {
 }
 
 /// `--add-loadout` — bake the player sheet for one gear combination into a pack
-/// without disturbing anything already painted there.
-pub fn add_loadout(sheets: &mut Sheets, pack: &str, eq: &Equipment) -> Result<String, String> {
+/// without disturbing anything already painted there. `force` re-bakes a sheet
+/// that is already present, which is how a sheet picks up a palette that was
+/// repainted after it was baked.
+pub fn add_loadout(
+    sheets: &mut Sheets,
+    pack: &str,
+    eq: &Equipment,
+    force: bool,
+) -> Result<String, String> {
     let name = player_slot_name(eq);
-    let existed = pack_dir(pack).join(format!("{name}.png")).exists();
+    let path = pack_dir(pack).join(format!("{name}.png"));
+    let existed = path.exists();
+    if existed && force {
+        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+        // and drop the copy already loaded into memory, or the sheet we are
+        // about to bake would be overwritten by the stale one on its way out
+        sheets.overrides.images.remove(&name);
+    }
     let mut loadouts = loadouts_in_pack(pack);
     if !loadouts.contains(eq) {
         loadouts.push(*eq);
     }
     export_pack(sheets, pack, &loadouts, ExportMode::OnlyMissing)?;
-    Ok(if existed {
-        format!("{name} was already in {pack}; left it alone")
-    } else {
-        format!("added {name} to {pack}")
+    Ok(match (existed, force) {
+        (true, true) => format!("re-baked {name} in {pack}"),
+        (true, false) => format!("{name} was already in {pack}; left it alone"),
+        _ => format!("added {name} to {pack}"),
     })
 }
 
