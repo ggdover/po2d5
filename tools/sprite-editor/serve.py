@@ -18,6 +18,9 @@ assets/sprites/active (or the one passed to --pack).
   POST   /api/pack/delete           {"name":"v2"}
   POST   /api/active                {"name":"v2"} pick the pack the game boots
   POST   /api/export                {"pack":"base","loadout":"helm_iron,..."}
+  POST   /api/loadout               {"pack":"base","loadout":"axe_carnage"}
+                                    adds a player sheet for that gear, and
+                                    touches nothing else in the pack
   POST   /api/play                  {"pack":"v2"} launch the game on a pack
 
 Run from anywhere:  python3 tools/sprite-editor/serve.py [port]
@@ -261,6 +264,20 @@ class Handler(BaseHTTPRequestHandler):
             cmd = ["cargo", "run", "--release", "--", "--export-sprites", "--pack", pack]
             if loadout:
                 cmd += ["--loadout", loadout]
+            try:
+                r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=1800)
+                return self.send_json(
+                    {"ok": r.returncode == 0, "output": (r.stdout + r.stderr)[-4000:]}
+                )
+            except Exception as e:  # noqa: BLE001
+                return self.send_json({"ok": False, "output": str(e)}, 500)
+
+        if path == "/api/loadout":
+            pack = body.get("pack") or BASE
+            loadout = (body.get("loadout") or "").strip()
+            if not safe(pack) or not loadout:
+                return self.send_json({"error": "bad pack or loadout"}, 400)
+            cmd = ["cargo", "run", "--release", "--", "--add-loadout", loadout, "--pack", pack]
             try:
                 r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=1800)
                 return self.send_json(

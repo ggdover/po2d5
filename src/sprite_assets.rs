@@ -329,24 +329,45 @@ fn num(v: f32) -> String {
     }
 }
 
-/// Bake everything and write it out as an editable pack.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ExportMode {
+    /// Re-bake the whole pack, overwriting whatever is in it.
+    Everything,
+    /// Only write sprites the pack does not have yet — used to add a player
+    /// sheet for a gear loadout without touching art that has been painted.
+    OnlyMissing,
+}
+
+/// Bake everything and write it out as an editable pack. The manifest is always
+/// rewritten: it is metadata straight from the bakers, so it stays true even
+/// when the pixels in the pack have been edited.
 pub fn export_pack(
     sheets: &mut Sheets,
     pack: &str,
     loadouts: &[Equipment],
+    mode: ExportMode,
 ) -> Result<usize, String> {
     let dir = pack_dir(pack);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
     let mut entries: Vec<String> = Vec::new();
     let mut count = 0usize;
+    let write_if = |img: &Canvas, path: PathBuf| -> Result<bool, String> {
+        if mode == ExportMode::OnlyMissing && path.exists() {
+            return Ok(false);
+        }
+        write_png(img, &path)?;
+        Ok(true)
+    };
 
     // the player sheets first, so they head the actor list in the editor
     for eq in loadouts {
         sheets.ensure_player_sheet(eq);
         let name = player_slot_name(eq);
         let sh = sheets.player(eq);
-        write_png(&sh.img, &dir.join(format!("{name}.png")))?;
+        if write_if(&sh.img, dir.join(format!("{name}.png")))? {
+            count += 1;
+        }
         entries.push(entry_json(
             &name,
             "actors",
@@ -355,7 +376,6 @@ pub fn export_pack(
             &sheet_meta(sh),
             Some(eq),
         ));
-        count += 1;
     }
 
     // stable order, so the editor's list does not shuffle between exports
@@ -366,7 +386,9 @@ pub fn export_pack(
             .then_with(|| a.name.cmp(&b.name))
     });
     for slot in rest {
-        write_png(slot.img, &dir.join(format!("{}.png", slot.name)))?;
+        if write_if(slot.img, dir.join(format!("{}.png", slot.name)))? {
+            count += 1;
+        }
         entries.push(entry_json(
             &slot.name,
             slot.category,
@@ -375,7 +397,6 @@ pub fn export_pack(
             &slot.meta,
             None,
         ));
-        count += 1;
     }
 
     let manifest = format!(
@@ -598,6 +619,23 @@ pub fn describe_pack(pack: &str, count: usize) -> String {
         "exported {count} sprites to {}/ (manifest.json alongside)",
         pack_dir(pack).display()
     )
+}
+
+/// `--add-loadout` — bake the player sheet for one gear combination into a pack
+/// without disturbing anything already painted there.
+pub fn add_loadout(sheets: &mut Sheets, pack: &str, eq: &Equipment) -> Result<String, String> {
+    let name = player_slot_name(eq);
+    let existed = pack_dir(pack).join(format!("{name}.png")).exists();
+    let mut loadouts = loadouts_in_pack(pack);
+    if !loadouts.contains(eq) {
+        loadouts.push(*eq);
+    }
+    export_pack(sheets, pack, &loadouts, ExportMode::OnlyMissing)?;
+    Ok(if existed {
+        format!("{name} was already in {pack}; left it alone")
+    } else {
+        format!("added {name} to {pack}")
+    })
 }
 
 /// Names of the animations a sheet carries, for the manifest.

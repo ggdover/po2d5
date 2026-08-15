@@ -63,6 +63,9 @@ struct Flags {
     pack: Option<String>,
     /// start wearing this gear, e.g. `helm_iron,body_plate,axe_reaver`
     loadout: Option<String>,
+    /// bake the player sheet for one gear loadout into a pack, leaving every
+    /// sprite already in that pack untouched
+    add_loadout: Option<String>,
 }
 
 fn parse_flags() -> Flags {
@@ -94,6 +97,7 @@ fn parse_flags() -> Flags {
             "export-sprites" => f.export_sprites = true,
             "pack" => f.pack = next_value(&mut i),
             "loadout" => f.loadout = next_value(&mut i),
+            "add-loadout" => f.add_loadout = next_value(&mut i),
             _ => {}
         }
         i += 1;
@@ -145,7 +149,7 @@ enum AppState {
 
 fn main() {
     let flags = parse_flags();
-    if flags.export_sprites {
+    if flags.export_sprites || flags.add_loadout.is_some() {
         export_sprites(&flags);
         return;
     }
@@ -198,6 +202,25 @@ fn export_sprites(flags: &Flags) {
         .clone()
         .unwrap_or_else(|| sprite_assets::BASE_PACK.to_string());
     let mut sheets = Sheets::build(&crate::skills::gem_colors());
+
+    // --add-loadout only adds the one sheet, so art already painted survives
+    if let Some(spec) = &flags.add_loadout {
+        match sprite_assets::parse_loadout(spec) {
+            Some(eq) => match sprite_assets::add_loadout(&mut sheets, &pack, &eq) {
+                Ok(msg) => println!("{msg}"),
+                Err(e) => {
+                    eprintln!("add-loadout failed: {e}");
+                    std::process::exit(1);
+                }
+            },
+            None => {
+                eprintln!("--add-loadout: unknown item in '{spec}'");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
     // refresh every player loadout the pack already carries, plus any that was
     // asked for on the command line
     let mut loadouts = sprite_assets::loadouts_in_pack(&pack);
@@ -208,7 +231,12 @@ fn export_sprites(flags: &Flags) {
             None => eprintln!("--loadout: unknown item in '{spec}', ignoring"),
         }
     }
-    match sprite_assets::export_pack(&mut sheets, &pack, &loadouts) {
+    match sprite_assets::export_pack(
+        &mut sheets,
+        &pack,
+        &loadouts,
+        sprite_assets::ExportMode::Everything,
+    ) {
         Ok(n) => println!("{}", sprite_assets::describe_pack(&pack, n)),
         Err(e) => {
             eprintln!("export failed: {e}");

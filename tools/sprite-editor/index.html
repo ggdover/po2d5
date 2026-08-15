@@ -99,6 +99,7 @@
   <button id="delpack" class="warn" title="Delete this pack">✕</button>
   <button id="setactive" class="go" title="Make the game boot with this pack">use in game</button>
   <button id="play" class="go" title="Launch the game on this pack">▶ play</button>
+  <button id="gearsheet" title="Bake the character sheet for a gear loadout into this pack, without touching anything else">+ gear sheet</button>
   <button id="export" title="Re-bake the procedural art into this pack (overwrites it)">⚙ re-export</button>
   <div class="sep"></div>
   <button class="tool on" data-tool="pencil" title="Pencil (B)">✎</button>
@@ -222,16 +223,31 @@
   <h3>Re-export baked art</h3>
   <div class="dim" style="max-width:380px">
     Runs the game's <code>--export-sprites</code> and overwrites every PNG in
-    <b id="exppack"></b> with freshly baked art. Edits in that pack are lost.
-    <br><br>The player sheet is baked per gear loadout; every loadout already in
-    the pack is refreshed, and you can add another here.
+    <b id="exppack"></b> with freshly baked art. <b>Anything painted in that pack
+    is lost.</b> To add a character sheet for a gear loadout without losing work,
+    close this and use <b>+ gear sheet</b> instead.
   </div>
-  <div class="row" style="margin-top:8px"><span class="dim" style="width:56px">loadout</span>
-    <select id="exphelm"></select><select id="expbody"></select><select id="expweapon"></select></div>
-  <div class="row"><label class="chk"><input type="checkbox" id="expadd"> add this loadout</label></div>
   <div class="row" style="justify-content:flex-end;margin-top:10px">
     <button id="expcancel">cancel</button>
     <button id="expok" class="go">re-export</button>
+  </div>
+</dialog>
+
+<dialog id="geardlg">
+  <h3>Add a character sheet</h3>
+  <div class="dim" style="max-width:400px">
+    What the exile is <i>wielding and wearing</i> is drawn into one sheet baked
+    per gear combination — separate from the little item icons. Pick a
+    combination to bake its sheet into <b id="gearpack"></b>; nothing else in the
+    pack is touched.
+    <br><br>Play with <code>--loadout</code> set to the same gear to see it.
+  </div>
+  <div class="row" style="margin-top:8px">
+    <select id="gearhelm"></select><select id="gearbody"></select><select id="gearweapon"></select>
+  </div>
+  <div class="row" style="justify-content:flex-end;margin-top:10px">
+    <button id="gearcancel">cancel</button>
+    <button id="gearok" class="go">add sheet</button>
   </div>
 </dialog>
 
@@ -1112,7 +1128,7 @@ function fillGearSelects() {
     const slot = id.startsWith("helm_") ? "helm" : id.startsWith("body_") ? "body" : "weapon";
     GEAR[slot].push(id);
   }
-  for (const [slot, sel] of [["helm", "exphelm"], ["body", "expbody"], ["weapon", "expweapon"]]) {
+  for (const [slot, sel] of [["helm", "gearhelm"], ["body", "gearbody"], ["weapon", "gearweapon"]]) {
     $(sel).innerHTML = GEAR[slot].map((id) => `<option>${id}</option>`).join("");
   }
 }
@@ -1120,11 +1136,9 @@ $("export").onclick = () => { $("exppack").textContent = pack; $("exportdlg").sh
 $("expcancel").onclick = () => $("exportdlg").close();
 $("expok").onclick = async () => {
   $("exportdlg").close();
-  const loadout = $("expadd").checked
-    ? `${$("exphelm").value},${$("expbody").value},${$("expweapon").value}` : "";
   toast("re-exporting… (cargo may need to build first)");
   try {
-    const r = await api("/api/export", { method: "POST", body: JSON.stringify({ pack, loadout }) });
+    const r = await api("/api/export", { method: "POST", body: JSON.stringify({ pack }) });
     toast(r.output.trim().split("\n").pop() || "done", r.ok ? "good" : "bad");
     await refreshState(true);
     await loadManifest();
@@ -1133,6 +1147,23 @@ $("expok").onclick = async () => {
       cur = null;
       if (again) await loadSprite(again);
     }
+  } catch (err) { toast(err.message, "bad"); }
+};
+
+$("gearsheet").onclick = () => { $("gearpack").textContent = pack; $("geardlg").showModal(); };
+$("gearcancel").onclick = () => $("geardlg").close();
+$("gearok").onclick = async () => {
+  $("geardlg").close();
+  const loadout = `${$("gearhelm").value},${$("gearbody").value},${$("gearweapon").value}`;
+  toast("baking the sheet for " + loadout + "…");
+  try {
+    const r = await api("/api/loadout", { method: "POST", body: JSON.stringify({ pack, loadout }) });
+    toast(r.output.trim().split("\n").pop() || "done", r.ok ? "good" : "bad");
+    await loadManifest();
+    // jump straight to the sheet that was just added
+    const want = entries.find((e) => e.loadout &&
+      [e.loadout.helm, e.loadout.body, e.loadout.weapon].join(",") === loadout);
+    if (want) { cur = null; await loadSprite(want); }
   } catch (err) { toast(err.message, "bad"); }
 };
 

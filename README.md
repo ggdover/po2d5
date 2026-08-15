@@ -176,21 +176,30 @@ a sprite at all: the 3x5 pixel font, the light buffer and vignette, arc
 lightning, the life/mana orbs and the bars and sockets of the HUD. Those are
 drawn straight onto the frame by code in `game.rs` and `canvas.rs`.
 
-### The player's gear
+### Gear is two different sprites
 
-The player's sheet is baked per gear loadout, so it is exported per loadout too:
-`actor_player` is the starter kit, and any other combination is exported as
-`actor_player__<helm>__<body>__<weapon>`. Add one from the re-export dialog, or
-from the command line:
+An `item_*` sprite is only the 16x16 **icon** — the thing lying on the ground, in
+the equipment panel, and in the `G` menu. What the exile is **wielding and
+wearing** is drawn into the character sheet, and because the sheet is baked per
+gear combination it is stored per combination: `actor_player` is the starter kit,
+anything else is `actor_player__<helm>__<body>__<weapon>`. Painting an axe icon
+does not change the axe in the exile's hands, and vice versa.
+
+Only the starter sheet is exported by default, so bake the combination you want
+before you can paint it — **+ gear sheet** in the editor, or:
 
 ```
-cargo run --release -- --export-sprites --pack v2 --loadout helm_iron,body_plate,axe_reaver
-cargo run --release -- --pack v2 --loadout helm_iron,body_plate,axe_reaver
+cargo run --release -- --add-loadout axe_carnage          # bake that sheet into the pack
+cargo run --release -- --loadout axe_carnage              # play wearing it
 ```
 
-The second line starts a run already wearing that gear, so what you edited is
-what you see. Packs are gitignored — re-export `base` any time, and `git add -f`
-a pack you want to keep in history.
+`--add-loadout` only writes the sheet it is asked for and leaves everything else
+in the pack alone, so it is safe on a pack you have painted — unlike
+`--export-sprites`, which re-bakes the lot. Slots left out of a loadout fall back
+to the starter kit, so `axe_carnage` means hood + rags + cleaver.
+
+Packs are gitignored — re-export `base` any time, and `git add -f` a pack you
+want to keep in history.
 
 ## Parity
 
