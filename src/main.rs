@@ -37,7 +37,7 @@ use bevy::image::ImagePlugin;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
-use bevy::window::{CursorOptions, PrimaryWindow, WindowResolution};
+use bevy::window::{CursorOptions, MonitorSelection, PrimaryWindow, WindowMode, WindowResolution};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -74,6 +74,8 @@ struct Flags {
     icon_status: bool,
     /// choose where a weapon's icon comes from: `axe_carnage=hand|weapon`
     icon_mode: Option<String>,
+    /// fill the monitor instead of opening a 960x540 window
+    fullscreen: bool,
 }
 
 fn parse_flags() -> Flags {
@@ -110,6 +112,7 @@ fn parse_flags() -> Flags {
             "sync-icons" => f.sync_icons = true,
             "icon-status" => f.icon_status = true,
             "icon-mode" => f.icon_mode = next_value(&mut i),
+            "fullscreen" => f.fullscreen = true,
             _ => {}
         }
         i += 1;
@@ -210,6 +213,13 @@ fn main() {
                     primary_window: Some(Window {
                         title: "ASHEN EXILE".into(),
                         resolution: WindowResolution::new(VIEW_W as u32 * 2, VIEW_H as u32 * 2),
+                        // borderless keeps the desktop resolution, so `present`
+                        // just picks a bigger integer scale and letterboxes
+                        mode: if flags.fullscreen {
+                            WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+                        } else {
+                            WindowMode::Windowed
+                        },
                         ..default()
                     }),
                     primary_cursor_options: Some(CursorOptions {

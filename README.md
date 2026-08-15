@@ -96,6 +96,7 @@ The JS build's `?query` flags, as command line arguments:
 - `--pack <name>` — run on an art pack; `--loadout helm_iron,body_plate,axe_reaver`
   starts wearing that gear
 - `--shot out.png` — save a screenshot and quit (headless QA)
+- `--fullscreen` — fill the monitor instead of the 960x540 window
 
 ## How it is put together
 
