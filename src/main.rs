@@ -72,8 +72,8 @@ struct Flags {
     sync_icons: bool,
     /// print where each weapon's icon currently comes from
     icon_status: bool,
-    /// hand one weapon's icon back to its weapon sprite
-    icon_follow: Option<String>,
+    /// choose where a weapon's icon comes from: `axe_carnage=hand|weapon`
+    icon_mode: Option<String>,
 }
 
 fn parse_flags() -> Flags {
@@ -109,7 +109,7 @@ fn parse_flags() -> Flags {
             "force" => f.force = true,
             "sync-icons" => f.sync_icons = true,
             "icon-status" => f.icon_status = true,
-            "icon-follow" => f.icon_follow = next_value(&mut i),
+            "icon-mode" => f.icon_mode = next_value(&mut i),
             _ => {}
         }
         i += 1;
@@ -161,17 +161,21 @@ enum AppState {
 
 fn main() {
     let flags = parse_flags();
-    if flags.icon_status || flags.icon_follow.is_some() {
+    if flags.icon_status || flags.icon_mode.is_some() {
         let pack = flags
             .pack
             .clone()
             .or_else(sprite_assets::active_pack)
             .unwrap_or_else(|| sprite_assets::BASE_PACK.to_string());
-        if let Some(id) = &flags.icon_follow {
-            match sprite_assets::icon_follow(&pack, id) {
+        if let Some(spec) = &flags.icon_mode {
+            let (id, mode) = spec.split_once('=').unwrap_or((spec.as_str(), "weapon"));
+            match sprite_assets::IconMode::parse(mode)
+                .ok_or_else(|| format!("icon mode must be hand or weapon, got '{mode}'"))
+                .and_then(|m| sprite_assets::set_icon_mode(&pack, id, m))
+            {
                 Ok(msg) => println!("{msg}"),
                 Err(e) => {
-                    eprintln!("icon-follow failed: {e}");
+                    eprintln!("icon-mode failed: {e}");
                     std::process::exit(1);
                 }
             }

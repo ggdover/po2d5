@@ -19,8 +19,9 @@ assets/sprites/active (or the one passed to --pack).
   POST   /api/active                {"name":"v2"} pick the pack the game boots
   POST   /api/export                {"pack":"base","loadout":"helm_iron,..."}
   GET    /api/icon-status?pack=P    where each weapon icon comes from
-  POST   /api/icon-follow           {"pack":"base","item":"axe_carnage"} hand an
-                                    icon back to its weapon sprite
+  POST   /api/icon-mode             {"pack":"base","item":"axe_carnage",
+                                     "mode":"hand"|"weapon"} choose which icon
+                                    the game uses; the drawing is kept either way
   POST   /api/sync-icons            {"pack":"base"} point weapon icons at the
                                     weapon sprites they were painted from
   POST   /api/loadout               {"pack":"base","loadout":"axe_carnage"}
@@ -89,6 +90,62 @@ def active_pack():
     except OSError:
         pass
     return BASE if os.path.isdir(pack_dir(BASE)) else None
+
+
+def weapon_ids(pack):
+    """Weapon ids in a pack, from the manifest the game wrote."""
+    try:
+        with open(os.path.join(pack_dir(pack), "manifest.json")) as f:
+            m = json.load(f)
+    except (OSError, ValueError):
+        return set()
+    return {e["name"][len("weapon_"):] for e in m.get("entries", [])
+            if e.get("category") == "weapons" and e["name"].startswith("weapon_")}
+
+
+MODES_HEADER = (
+    "# Where each weapon's inventory icon comes from.\n"
+    "#   hand   = the icon in this pack is a drawing, used as it is\n"
+    "#   weapon = the icon is redrawn from that weapon's painted sprite\n"
+    "# A drawing is kept in hand/ either way, so switching back is free.\n"
+)
+
+
+def read_modes(pack):
+    out = {}
+    try:
+        with open(os.path.join(pack_dir(pack), "icon-modes.txt")) as f:
+            for line in f:
+                line = line.split("#")[0].strip()
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    if v.strip() in ("hand", "weapon"):
+                        out[k.strip()] = v.strip()
+    except OSError:
+        pass
+    return out
+
+
+def write_modes(pack, modes):
+    body = MODES_HEADER + "".join(f"{k} = {v}\n" for k, v in sorted(modes.items()))
+    with open(os.path.join(pack_dir(pack), "icon-modes.txt"), "w") as f:
+        f.write(body)
+
+
+def keep_hand_icon(pack, name, body):
+    """A saved weapon icon is a drawing: stash it so it can be switched back to."""
+    if not name.startswith("item_"):
+        return
+    wid = name[len("item_"):]
+    if wid not in weapon_ids(pack):
+        return
+    d = os.path.join(pack_dir(pack), "hand")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, name + ".png"), "wb") as f:
+        f.write(body)
+    modes = read_modes(pack)
+    modes[wid] = "hand"
+    write_modes(pack, modes)
 
 
 def digest(path):
@@ -212,6 +269,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error": f"no such pack: {pack}"}, 404)
         with open(os.path.join(d, m.group(1) + ".png"), "wb") as f:
             f.write(body)
+        keep_hand_icon(pack, m.group(1), body)
         self.send_json({"ok": True})
 
     def do_DELETE(self):
@@ -289,12 +347,14 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 return self.send_json({"ok": False, "output": str(e)}, 500)
 
-        if path == "/api/icon-follow":
+        if path == "/api/icon-mode":
             pack = body.get("pack") or BASE
             it = (body.get("item") or "").strip()
-            if not safe(pack) or not safe(it):
-                return self.send_json({"error": "bad pack or item"}, 400)
-            cmd = ["cargo", "run", "--release", "-q", "--", "--icon-follow", it, "--pack", pack]
+            mode = (body.get("mode") or "").strip()
+            if not safe(pack) or not safe(it) or mode not in ("hand", "weapon"):
+                return self.send_json({"error": "bad pack, item or mode"}, 400)
+            cmd = ["cargo", "run", "--release", "-q", "--",
+                   "--icon-mode", f"{it}={mode}", "--pack", pack]
             try:
                 r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, timeout=1800)
                 return self.send_json(

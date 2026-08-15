@@ -623,9 +623,9 @@ function buildInfo() {
   }
   if (st) {
     const where = {
-      plain: `drawn by the game — paint <b>weapon_${wid}</b> and this icon follows it`,
-      derived: `<b>following weapon_${wid}</b> — it is that painting, in the icon's pose`,
-      custom: `<b>hand-painted</b>, so it overrides weapon_${wid}`,
+      plain: `drawn by the game — paint <b>weapon_${wid}</b> to base the icon on it`,
+      derived: `<b>redrawn from weapon_${wid}</b>, in the icon's pose`,
+      custom: `<b>your drawing</b>, used as it is`,
     }[st.state];
     parts.push(`<span class="dim">${where}</span>`);
   }
@@ -638,25 +638,47 @@ function buildInfo() {
       <b>+ gear sheet</b> → re-bake.</span>`);
   }
   $("info").innerHTML = parts.join("<br>");
-  if (st && st.state === "custom") {
-    const b = document.createElement("button");
-    b.textContent = "follow the weapon sprite";
-    b.title = "Redraw this icon from weapon_" + wid + ", discarding the painting on the icon";
-    b.style.marginTop = "6px";
-    b.onclick = async () => {
-      if (!confirm(`Redraw item_${wid} from weapon_${wid}?\nThe painting on the icon is discarded.`)) return;
+  if (st) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.style.marginTop = "6px";
+    const lab = document.createElement("span");
+    lab.className = "dim";
+    lab.textContent = "icon from";
+    const sel = document.createElement("select");
+    sel.style.flex = "1";
+    const active = st.state === "derived" ? "weapon" : "hand";
+    const hand = document.createElement("option");
+    hand.value = "hand";
+    hand.textContent = st.has_hand || st.state === "custom"
+      ? "my drawing" : "my drawing (none yet)";
+    hand.disabled = !(st.has_hand || st.state === "custom");
+    const wep = document.createElement("option");
+    wep.value = "weapon";
+    wep.textContent = st.weapon_painted
+      ? `weapon_${wid}` : `weapon_${wid} (not painted)`;
+    sel.append(hand, wep);
+    sel.value = active;
+    sel.title = "Which sprite the game draws this icon from. Your drawing is "
+      + "kept in the pack either way, so you can switch back.";
+    sel.onchange = async () => {
+      const mode = sel.value;
       try {
-        const r = await api("/api/icon-follow",
-          { method: "POST", body: JSON.stringify({ pack, item: wid }) });
+        const r = await api("/api/icon-mode",
+          { method: "POST", body: JSON.stringify({ pack, item: wid, mode }) });
         toast(r.output.trim().split("\n").pop() || "done", r.ok ? "good" : "bad");
         await refreshIconState();
         await refreshDiff();
         const again = entries.find((e) => e.name === `item_${wid}`);
         cur = null;
         if (again) await loadSprite(again);
-      } catch (e) { toast(e.message, "bad"); }
+      } catch (e) {
+        toast(e.message, "bad");
+        sel.value = active;
+      }
     };
-    $("info").appendChild(b);
+    row.append(lab, sel);
+    $("info").appendChild(row);
   }
 }
 

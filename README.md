@@ -202,12 +202,25 @@ what is lying on the ground is what the exile swings. An icon you painted by
 hand is never overwritten — your drawing beats a derived one — and
 `--sync-icons` redoes the derivation for a whole pack.
 
-Selecting a weapon's icon says which of those it is: *drawn by the game*,
-*following weapon_x*, or *hand-painted, so it overrides weapon_x* — and in that
-last case a **follow the weapon sprite** button hands it back. Keeping the icon
-editable is worth it because the derived one is a rotated downscale: it loses
-single-pixel detail like a blade highlight or the white centre of a staff's orb,
-which a 16x16 drawn by hand can keep. `--icon-status` prints the same report.
+Selecting a weapon's icon gives you an **icon from** dropdown: *my drawing* or
+*weapon_x*. Switching costs nothing either way — a drawing is copied into the
+pack's `hand/` folder the first time it would be replaced, so it is always there
+to switch back to, byte for byte. Keeping both is worth it because the derived
+icon is a rotated downscale: it loses single-pixel detail like a blade highlight
+or the white centre of a staff's orb, which a 16x16 drawn by hand can keep.
+
+The choice lives in the pack, in `icon-modes.txt`:
+
+```
+axe_carnage = weapon
+sword_vaal  = hand
+```
+
+so it travels with the pack, survives copying it into a new version, and is
+re-applied after a full `--export-sprites` rather than being re-baked away. The
+game reads it at boot: on `weapon`, the icon is derived from the weapon sprite
+as it loads, so it is right even if the file on disk is stale. `--icon-status`
+prints the report and `--icon-mode axe_carnage=hand` sets it from the shell.
 
 After painting, re-bake the character sheets that use the weapon: **+ gear
 sheet** with the re-bake box ticked, or `--add-loadout <gear> --force`.

@@ -158,10 +158,17 @@ fn icon_is_untouched(ov: &Overrides, it: &Item) -> bool {
     }
 }
 
-/// The icon a weapon should have in this pack: its painting, if it has one.
+/// The icon a weapon should have in this pack: its painting, if the pack says
+/// this icon follows the weapon (or has not said otherwise and the icon is
+/// still the plain baked one).
 fn derived_icon(ov: &Overrides, it: &Item) -> Option<Art> {
     let painted = weapon_sprite(ov, &format!("weapon_{}", it.id), &it.art)?;
-    icon_is_untouched(ov, it).then(|| bake_item_icon_from(it, Some(&painted)))
+    let follows = match ov.icon_modes.get(it.id) {
+        Some(IconMode::Hand) => false,
+        Some(IconMode::Weapon) => true,
+        None => icon_is_untouched(ov, it),
+    };
+    follows.then(|| bake_item_icon_from(it, Some(&painted)))
 }
 
 /// Point every weapon icon at the weapon that is actually swung, so the thing
@@ -181,12 +188,181 @@ pub fn derive_weapon_icons(sheets: &mut Sheets, ov: &Overrides) -> usize {
     n
 }
 
+// ---------------------------------------------------------------------------
+// where a weapon's icon comes from
+//
+// A pack records the choice per weapon in `icon-modes.txt`, and keeps any
+// hand-drawn icon in `hand/` even while the derived one is in use, so switching
+// back and forth never costs you the drawing.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum IconMode {
+    /// The icon in the pack is a drawing and is used as it is.
+    Hand,
+    /// The icon is redrawn from the weapon's painted sprite.
+    Weapon,
+}
+
+impl IconMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            IconMode::Hand => "hand",
+            IconMode::Weapon => "weapon",
+        }
+    }
+    pub fn parse(s: &str) -> Option<IconMode> {
+        match s.trim() {
+            "hand" => Some(IconMode::Hand),
+            "weapon" => Some(IconMode::Weapon),
+            _ => None,
+        }
+    }
+}
+
+fn modes_path(pack: &str) -> PathBuf {
+    pack_dir(pack).join("icon-modes.txt")
+}
+
+fn hand_icon_path(pack: &str, item_id: &str) -> PathBuf {
+    pack_dir(pack)
+        .join("hand")
+        .join(format!("item_{item_id}.png"))
+}
+
+pub fn read_icon_modes(pack: &str) -> HashMap<String, IconMode> {
+    let mut out = HashMap::new();
+    let Ok(txt) = std::fs::read_to_string(modes_path(pack)) else {
+        return out;
+    };
+    for line in txt.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        if let Some(m) = IconMode::parse(v) {
+            out.insert(k.trim().to_string(), m);
+        }
+    }
+    out
+}
+
+const MODES_HEADER: &str = "\
+# Where each weapon's inventory icon comes from.
+#   hand   = the icon in this pack is a drawing, used as it is
+#   weapon = the icon is redrawn from that weapon's painted sprite
+# A drawing is kept in hand/ either way, so switching back is free.
+";
+
+fn write_icon_modes(pack: &str, modes: &HashMap<String, IconMode>) -> Result<(), String> {
+    let mut rows: Vec<String> = modes
+        .iter()
+        .map(|(k, m)| format!("{k} = {}", m.as_str()))
+        .collect();
+    rows.sort();
+    let mut body = String::from(MODES_HEADER);
+    for row in rows {
+        body.push_str(&row);
+        body.push('\n');
+    }
+    std::fs::write(modes_path(pack), body).map_err(|e| e.to_string())
+}
+
+/// Switch one weapon's icon between the drawing and the derived version,
+/// stashing the drawing first so it can always be switched back to.
+pub fn set_icon_mode(pack: &str, item_id: &str, mode: IconMode) -> Result<String, String> {
+    let it = items()
+        .iter()
+        .find(|i| i.id == item_id && i.slot == SlotKind::Weapon)
+        .ok_or_else(|| format!("no weapon called '{item_id}'"))?;
+    let ov = load_pack(pack);
+    let icon_path = pack_dir(pack).join(format!("item_{item_id}.png"));
+    let hand_path = hand_icon_path(pack, item_id);
+
+    // whatever drawing is in place goes to hand/ before anything overwrites it
+    if !hand_path.exists() && icon_state(&ov, it) == "custom" {
+        if let Some(dir) = hand_path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        std::fs::copy(&icon_path, &hand_path).map_err(|e| e.to_string())?;
+    }
+
+    let msg = match mode {
+        IconMode::Hand => {
+            if !hand_path.exists() {
+                return Err(format!("no hand-drawn icon saved for {item_id}"));
+            }
+            std::fs::copy(&hand_path, &icon_path).map_err(|e| e.to_string())?;
+            format!("item_{item_id} is the hand-drawn icon again")
+        }
+        IconMode::Weapon => {
+            let painted = weapon_sprite(&ov, &format!("weapon_{item_id}"), &it.art);
+            let art = bake_item_icon_from(it, painted.as_ref());
+            write_png(&art.img, &icon_path)?;
+            match painted {
+                Some(_) => format!("item_{item_id} now follows weapon_{item_id}"),
+                None => format!("item_{item_id} follows weapon_{item_id} (not painted yet)"),
+            }
+        }
+    };
+    let mut modes = read_icon_modes(pack);
+    modes.insert(item_id.to_string(), mode);
+    write_icon_modes(pack, &modes)?;
+    Ok(msg)
+}
+
+/// Re-apply a pack's recorded icon choices, so a re-bake does not quietly
+/// throw away a drawing or a "follow the weapon" setting.
+pub fn reapply_icon_modes(pack: &str) -> usize {
+    let modes = read_icon_modes(pack);
+    if modes.is_empty() {
+        return 0;
+    }
+    let ov = load_pack(pack);
+    let mut n = 0;
+    for (id, mode) in &modes {
+        let Some(it) = items()
+            .iter()
+            .find(|i| i.id == id.as_str() && i.slot == SlotKind::Weapon)
+        else {
+            continue;
+        };
+        let icon_path = pack_dir(pack).join(format!("item_{id}.png"));
+        let ok = match mode {
+            IconMode::Hand => {
+                let hand = hand_icon_path(pack, id);
+                hand.exists() && std::fs::copy(&hand, &icon_path).is_ok()
+            }
+            IconMode::Weapon => {
+                let painted = weapon_sprite(&ov, &format!("weapon_{id}"), &it.art);
+                let art = bake_item_icon_from(it, painted.as_ref());
+                write_png(&art.img, &icon_path).is_ok()
+            }
+        };
+        if ok {
+            n += 1;
+        }
+    }
+    n
+}
+
 /// Where a weapon's icon currently comes from. Told apart by pixels, since
 /// that is all a pack holds: an icon that is exactly what the game bakes, or
 /// exactly what its painted weapon derives to, is following the weapon —
 /// anything else is somebody's own drawing and is left alone.
 pub fn icon_state(ov: &Overrides, it: &Item) -> &'static str {
     let painted = weapon_sprite(ov, &format!("weapon_{}", it.id), &it.art);
+    match ov.icon_modes.get(it.id) {
+        Some(IconMode::Hand) => return "custom",
+        Some(IconMode::Weapon) => {
+            return if painted.is_some() {
+                "derived"
+            } else {
+                "plain"
+            }
+        }
+        None => {}
+    }
     let icon = ov.images.get(&format!("item_{}", it.id));
     let is_pristine = match icon {
         None => true,
@@ -219,12 +395,17 @@ pub fn icon_status_json(pack: &str) -> String {
         .map(|it| {
             let painted = weapon_sprite(ov_ref(&ov), &format!("weapon_{}", it.id), &it.art).is_some();
             format!(
-                r#"{{"id":"{}","icon":"item_{}","weapon":"weapon_{}","weapon_painted":{},"state":"{}"}}"#,
+                r#"{{"id":"{}","icon":"item_{}","weapon":"weapon_{}","weapon_painted":{},"state":"{}","mode":"{}","has_hand":{}}}"#,
                 it.id,
                 it.id,
                 it.id,
                 painted,
-                icon_state(&ov, it)
+                icon_state(&ov, it),
+                ov.icon_modes
+                    .get(it.id)
+                    .map(|m| m.as_str())
+                    .unwrap_or("auto"),
+                hand_icon_path(pack, it.id).exists()
             )
         })
         .collect();
@@ -237,26 +418,6 @@ pub fn icon_status_json(pack: &str) -> String {
 
 fn ov_ref(ov: &Overrides) -> &Overrides {
     ov
-}
-
-/// Hand an icon back to its weapon: rewrite it as the derivation of the painted
-/// weapon, or as the plain baked icon when there is no painting to follow.
-pub fn icon_follow(pack: &str, item_id: &str) -> Result<String, String> {
-    let ov = load_pack(pack);
-    let it = items()
-        .iter()
-        .find(|i| i.id == item_id && i.slot == SlotKind::Weapon)
-        .ok_or_else(|| format!("no weapon called '{item_id}'"))?;
-    let painted = weapon_sprite(&ov, &format!("weapon_{}", it.id), &it.art);
-    let art = bake_item_icon_from(it, painted.as_ref());
-    write_png(
-        &art.img,
-        &pack_dir(pack).join(format!("item_{}.png", it.id)),
-    )?;
-    Ok(match painted {
-        Some(_) => format!("item_{} now follows weapon_{}", it.id, it.id),
-        None => format!("item_{} reset to the baked icon", it.id),
-    })
 }
 
 /// The same, written into the pack, so the editor and the game agree on disk.
@@ -599,6 +760,8 @@ pub fn export_pack(
         entries.join(",\n    ")
     );
     std::fs::write(dir.join("manifest.json"), manifest).map_err(|e| e.to_string())?;
+    // a re-bake must not undo the pack's icon choices
+    reapply_icon_modes(pack);
     Ok(count)
 }
 
@@ -692,6 +855,8 @@ fn entry_json(
 #[derive(Default)]
 pub struct Overrides {
     pub images: HashMap<String, Canvas>,
+    /// per-weapon choice of icon, read from the pack's icon-modes.txt
+    pub icon_modes: HashMap<String, IconMode>,
 }
 
 pub fn load_pack(pack: &str) -> Overrides {
@@ -716,7 +881,10 @@ pub fn load_pack(pack: &str) -> Overrides {
             Err(e) => eprintln!("sprite pack '{pack}': {}: {e}", path.display()),
         }
     }
-    Overrides { images }
+    Overrides {
+        images,
+        icon_modes: read_icon_modes(pack),
+    }
 }
 
 /// Swap edited art in over the baked art. Sizes must match — an image of the
