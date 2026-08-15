@@ -595,9 +595,16 @@ function buildInfo() {
   }
   if (cur.loadout) parts.push(`loadout ${cur.loadout.helm} / ${cur.loadout.body} / ${cur.loadout.weapon}`);
   if (cur.category === "items") {
-    parts.push(`<span class="dim">icon only — worn gear is drawn on the
-      character sheet, which re-bakes in the colours you paint here
-      (<b>+ gear sheet</b>)</span>`);
+    parts.push(`<span class="dim">the inventory icon only. To change the weapon
+      in the exile's hands, paint its <b>weapons/</b> sprite; to change the
+      armour, paint the character sheet (<b>+ gear sheet</b>).</span>`);
+  }
+  if (cur.category === "weapons") {
+    parts.push(`<span class="dim">paint this once and the game stamps it onto
+      the grip in every frame and facing, rotating it with the swing. The grip
+      is the anchor (turn <b>anchors</b> on); a bow's string and arrow, and a
+      swing's smear, keep being drawn by the game. Re-bake the character sheets
+      that use it with <b>+ gear sheet</b> → re-bake.</span>`);
   }
   $("info").innerHTML = parts.join("<br>");
 }

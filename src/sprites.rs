@@ -201,6 +201,21 @@ pub struct ActorDef {
     pub wpn: Option<WpnArt>,
     pub helm: Option<HelmShape>,
     pub body: Option<BodyStyle>,
+    /// A painted weapon, stamped onto the grip instead of the weapon being
+    /// drawn from its geometry. Mirrored once here rather than per frame.
+    pub wpn_sprite: Option<Canvas>,
+    pub wpn_sprite_flipped: Option<Canvas>,
+}
+
+impl ActorDef {
+    /// Give this actor a painted weapon.
+    pub fn with_weapon_sprite(mut self, spr: Option<Canvas>) -> ActorDef {
+        if let Some(spr) = spr {
+            self.wpn_sprite_flipped = Some(mirror_weapon_sprite(&spr));
+            self.wpn_sprite = Some(spr);
+        }
+        self
+    }
 }
 
 pub fn player_pal() -> Pal {
@@ -234,6 +249,8 @@ pub fn actor_def(kind: ActorKind) -> ActorDef {
             wpn: None,
             helm: None,
             body: None,
+            wpn_sprite: None,
+            wpn_sprite_flipped: None,
         },
         ActorKind::Zombie => ActorDef {
             player: false,
@@ -260,6 +277,8 @@ pub fn actor_def(kind: ActorKind) -> ActorDef {
             wpn: None,
             helm: None,
             body: None,
+            wpn_sprite: None,
+            wpn_sprite_flipped: None,
         },
         ActorKind::Skeleton => ActorDef {
             player: false,
@@ -295,6 +314,8 @@ pub fn actor_def(kind: ActorKind) -> ActorDef {
             }),
             helm: None,
             body: None,
+            wpn_sprite: None,
+            wpn_sprite_flipped: None,
         },
         ActorKind::Archer => ActorDef {
             player: false,
@@ -330,6 +351,8 @@ pub fn actor_def(kind: ActorKind) -> ActorDef {
             }),
             helm: None,
             body: None,
+            wpn_sprite: None,
+            wpn_sprite_flipped: None,
         },
         ActorKind::Cultist => ActorDef {
             player: false,
@@ -356,6 +379,8 @@ pub fn actor_def(kind: ActorKind) -> ActorDef {
             wpn: None,
             helm: None,
             body: None,
+            wpn_sprite: None,
+            wpn_sprite_flipped: None,
         },
     }
 }
@@ -691,6 +716,69 @@ pub struct WOpts {
     pub smear_dir: f32,
     pub skew: f32,
     pub head_side: f32,
+    /// The weapon's body comes from a painted sprite, so only draw the parts
+    /// that move: a bow's string and arrow, a crossbow's string and bolt, and
+    /// the smear a swing drags behind it.
+    pub body_from_sprite: bool,
+    /// Drawing the reference pose that gets painted over: no lean, no cant.
+    pub canonical: bool,
+}
+
+// A painted weapon is stamped onto the grip and rotated per frame, so it is
+// drawn once into a fixed pose: haft along +x from a grip near the left edge.
+pub const WPN_SPRITE_W: i32 = 32;
+pub const WPN_SPRITE_H: i32 = 32;
+pub const WPN_GRIP_X: f32 = 6.0;
+pub const WPN_GRIP_Y: f32 = 16.0;
+
+/// How far a bow tilts out of the vertical for this pose — shared so a painted
+/// bow can be rotated by exactly what the procedural one would have used.
+pub fn bow_cant(ca: f32, draw: f32, skew: f32) -> f32 {
+    let head_on = 1.0 - (ca.abs() / 0.5).min(1.0);
+    let skew = if skew == 0.0 { 1.0 } else { skew };
+    (0.55 * head_on).max(0.42 * (1.0 - draw)) * skew
+}
+
+/// The reference image for a weapon: what the game would draw, in the fixed
+/// pose, ready to be painted over. Bows stand upright here; the tilt is applied
+/// when the sprite is stamped.
+pub fn bake_weapon_sprite(art: &WpnArt) -> Canvas {
+    let mut c = Canvas::new(WPN_SPRITE_W, WPN_SPRITE_H);
+    draw_weapon_shape(
+        &mut c,
+        art,
+        WPN_GRIP_X,
+        WPN_GRIP_Y,
+        0.0,
+        None,
+        &WOpts {
+            draw: 0.0,
+            two: true,
+            skew: 1.0,
+            head_side: 1.0,
+            canonical: true,
+            ..Default::default()
+        },
+    );
+    c
+}
+
+/// Mirror across the haft, for the facings where an axe head hangs the other
+/// way — done once per sheet rather than per frame.
+pub fn mirror_weapon_sprite(src: &Canvas) -> Canvas {
+    let mut out = Canvas::new(src.w, src.h);
+    for y in 0..src.h {
+        let sy = (2.0 * WPN_GRIP_Y) as i32 - y;
+        if sy < 0 || sy >= src.h {
+            continue;
+        }
+        for x in 0..src.w {
+            let si = ((sy * src.w + x) * 4) as usize;
+            let di = ((y * src.w + x) * 4) as usize;
+            out.px[di..di + 4].copy_from_slice(&src.px[si..si + 4]);
+        }
+    }
+    out
 }
 
 pub fn draw_weapon_shape(
@@ -722,9 +810,11 @@ pub fn draw_weapon_shape(
         let draw = opts.draw;
         let r = len * 0.5;
         let back = 2.2;
-        let head_on = 1.0 - (ca.abs() / 0.5).min(1.0);
-        let skew = if opts.skew == 0.0 { 1.0 } else { opts.skew };
-        let cant = (0.55 * head_on).max(0.42 * (1.0 - draw)) * skew;
+        let cant = if opts.canonical {
+            0.0
+        } else {
+            bow_cant(ca, draw, opts.skew)
+        };
         let ux = cant.sin();
         let uy = -cant.cos();
         let string = w.steel;
@@ -735,6 +825,10 @@ pub fn draw_weapon_shape(
         for (i, s) in [-1.0f32, 1.0].into_iter().enumerate() {
             let tx2 = gx - ca * back + ux * r * s;
             let ty2 = gy - sa * back + uy * r * s;
+            if opts.body_from_sprite {
+                tips[i] = (tx2, ty2);
+                continue;
+            }
             // quadratic bowed off the chord, walked in a few steps so the limb
             // draws as an arc rather than two straight runs
             let cpx = gx + (tx2 - gx) * 0.5 + ca * camber * 2.0;
@@ -761,11 +855,13 @@ pub fn draw_weapon_shape(
             g.pline(nock.0, nock.1, atip.0, atip.1, hex("#8a7a5a"), 1);
             g.px1(atip.0.round(), atip.1.round(), edge);
         }
-        g.px1(gx.round(), gy.round(), trim); // grip wrap
-        if let Some(glow) = w.glow {
-            g.alpha = 0.45;
-            g.p((gx).round(), (gy - r).round(), glow, 2, 2);
-            g.alpha = 1.0;
+        if !opts.body_from_sprite {
+            g.px1(gx.round(), gy.round(), trim); // grip wrap
+            if let Some(glow) = w.glow {
+                g.alpha = 0.45;
+                g.p((gx).round(), (gy - r).round(), glow, 2, 2);
+                g.alpha = 1.0;
+            }
         }
         return;
     }
@@ -783,12 +879,14 @@ pub fn draw_weapon_shape(
             let q1 = cat(a1, o1);
             g.pline(q0.0, q0.1, q1.0, q1.1, col, 1);
         };
-        cseg(g, -2.4, 0.0, len * 0.55, 0.0, wood); // stock
-        g.px1((gx - ca * 2.4).round(), (gy - sa * 2.4).round(), trim);
         let fa = len * 0.45; // prod across the front
-        cseg(g, fa - 0.6, -r, fa + 0.6, -r * 0.35, steel);
-        cseg(g, fa + 0.6, -r * 0.35, fa + 0.6, r * 0.35, steel);
-        cseg(g, fa + 0.6, r * 0.35, fa - 0.6, r, steel);
+        if !opts.body_from_sprite {
+            cseg(g, -2.4, 0.0, len * 0.55, 0.0, wood); // stock
+            g.px1((gx - ca * 2.4).round(), (gy - sa * 2.4).round(), trim);
+            cseg(g, fa - 0.6, -r, fa + 0.6, -r * 0.35, steel);
+            cseg(g, fa + 0.6, -r * 0.35, fa + 0.6, r * 0.35, steel);
+            cseg(g, fa + 0.6, r * 0.35, fa - 0.6, r, steel);
+        }
         let st = fa - 0.8 - draw * 3.8; // string sits forward once spent
         cseg(g, fa - 0.6, -r, st, 0.0, hex("#c8c8b8"));
         cseg(g, st, 0.0, fa - 0.6, r, hex("#c8c8b8"));
@@ -798,11 +896,13 @@ pub fn draw_weapon_shape(
             let bt = cat(st + 5.0, 0.0);
             g.px1(bt.0.round(), bt.1.round(), edge);
         }
-        if let Some(glow) = w.glow {
-            g.alpha = 0.45;
-            let q = cat(fa, 0.0);
-            g.p(q.0.round(), q.1.round(), glow, 2, 2);
-            g.alpha = 1.0;
+        if !opts.body_from_sprite {
+            if let Some(glow) = w.glow {
+                g.alpha = 0.45;
+                let q = cat(fa, 0.0);
+                g.p(q.0.round(), q.1.round(), glow, 2, 2);
+                g.alpha = 1.0;
+            }
         }
         return;
     }
@@ -815,6 +915,7 @@ pub fn draw_weapon_shape(
     } else {
         wood
     };
+    let body = !opts.body_from_sprite;
     let dot = |g: &mut Canvas, along: f32, off: f32, col: Rgba, w2: i32, h2: i32| {
         let q = at(along, off);
         g.p(q.0.round(), q.1.round(), col, w2, h2);
@@ -824,9 +925,11 @@ pub fn draw_weapon_shape(
         let q1 = at(a1, o1);
         g.pline(q0.0, q0.1, q1.0, q1.1, col, th);
     };
-    seg(g, 1.0, 0.0, len, 0.0, shaft_col, 1);
+    if body {
+        seg(g, 1.0, 0.0, len, 0.0, shaft_col, 1);
+    }
 
-    match w.class {
+    match if body { w.class } else { WClass::None } {
         WClass::Sword => {
             dot(g, len * 0.85, 0.0, edge, 1, 1); // blade highlight
             dot(g, 1.0, 1.0, trim, 1, 1);
@@ -1080,6 +1183,34 @@ pub fn draw_actor_frame(
     // keeps an axe's blade on the outward side of the haft rather than east
     let draw_weapon = |g: &mut Canvas| {
         if let (Some(w), Some(wp)) = (w, wp) {
+            // a painted weapon is rotated onto the grip: hafted weapons follow
+            // the swing, a crossbow follows the aim, a bow only takes the tilt
+            if let Some(spr) = def.wpn_sprite.as_ref() {
+                let rot = match w.class {
+                    WClass::Bow => bow_cant(wang.cos(), wp.draw, face_sgn),
+                    _ => wang,
+                };
+                let flip = w.class.hafted() && face_sgn < 0.0;
+                let src = if flip {
+                    def.wpn_sprite_flipped.as_ref().unwrap_or(spr)
+                } else {
+                    spr
+                };
+                g.blit_transform(
+                    src,
+                    0,
+                    0,
+                    src.w,
+                    src.h,
+                    grip_x.round(),
+                    grip_y.round(),
+                    rot,
+                    1.0,
+                    1.0,
+                    WPN_GRIP_X,
+                    WPN_GRIP_Y,
+                );
+            }
             draw_weapon_shape(
                 g,
                 &w,
@@ -1094,6 +1225,8 @@ pub fn draw_actor_frame(
                     smear_dir: swing_sign,
                     skew: face_sgn,
                     head_side: face_sgn,
+                    body_from_sprite: def.wpn_sprite.is_some(),
+                    canonical: false,
                 },
             );
         }
@@ -1403,6 +1536,8 @@ pub fn player_actor_def(eq: &Equipment) -> ActorDef {
         wpn: Some(weapon.art),
         helm: Some(helm.shape),
         body: Some(body.style),
+        wpn_sprite: None,
+        wpn_sprite_flipped: None,
     }
 }
 
@@ -2683,8 +2818,16 @@ impl Sheets {
             return;
         }
         let mut def = player_actor_def(eq);
-        // a repainted item icon re-tints the gear it belongs to
+        // a repainted item icon re-tints the gear it belongs to, and a painted
+        // weapon replaces the drawn one outright
         crate::sprite_assets::apply_icon_palettes(&mut def, eq, &self.overrides);
+        let weapon = item(eq.weapon);
+        let wname = format!("weapon_{}", weapon.id);
+        let def = def.with_weapon_sprite(crate::sprite_assets::weapon_sprite(
+            &self.overrides,
+            &wname,
+            &weapon.art,
+        ));
         let mut sheet = bake_actor(&def);
         crate::sprite_assets::apply_player_override(&mut sheet, eq, &self.overrides);
         self.player_sheets.insert(key, sheet);

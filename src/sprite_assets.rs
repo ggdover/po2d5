@@ -19,9 +19,12 @@
 // ---------------------------------------------------------------------------
 
 use crate::canvas::Canvas;
-use crate::items::{item, Equipment, Item, ItemId, SlotKind};
+use crate::items::{item, items, Equipment, Item, ItemId, SlotKind, WpnArt};
 use crate::skills::{gem, GEM_ORDER};
-use crate::sprites::{bake_item_icon, ActorDef, Anim, AnimId, PropKind, Sheet, Sheets, PROP_KINDS};
+use crate::sprites::{
+    actor_def, bake_item_icon, bake_weapon_sprite, ActorDef, ActorKind, Anim, AnimId, PropKind,
+    Sheet, Sheets, PROP_KINDS, WPN_GRIP_X, WPN_GRIP_Y, WPN_SPRITE_H, WPN_SPRITE_W,
+};
 use crate::util::Rgba;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -100,6 +103,50 @@ const PROJ_SLUGS: [(u8, &str); 6] = [
     (4, "bolt"),
     (5, "cultbolt"),
 ];
+
+/// Every weapon that can be painted: the player's, and the ones monsters carry.
+/// The name is what the editor lists and what the pack stores.
+pub fn weapon_sprites() -> Vec<(String, WpnArt)> {
+    let mut v: Vec<(String, WpnArt)> = items()
+        .iter()
+        .filter(|it| it.slot == SlotKind::Weapon)
+        .map(|it| (format!("weapon_{}", it.id), it.art))
+        .collect();
+    for (kind, slug) in [
+        (ActorKind::Skeleton, "skeleton_sword"),
+        (ActorKind::Archer, "archer_bow"),
+    ] {
+        if let Some(art) = actor_def(kind).wpn {
+            v.push((format!("weapon_{slug}"), art));
+        }
+    }
+    v
+}
+
+/// The painted weapon for an item, if the pack has one that has actually been
+/// painted. A pack always ships the reference pose, and stamping a rotated copy
+/// of it would be a worse picture than drawing the weapon at that angle in the
+/// first place — so an untouched reference is ignored and the game draws the
+/// weapon the way it always did.
+pub fn weapon_sprite(ov: &Overrides, name: &str, art: &WpnArt) -> Option<Canvas> {
+    let c = ov.images.get(name)?;
+    if c.px == bake_weapon_sprite(art).px {
+        return None;
+    }
+    if c.w != WPN_SPRITE_W || c.h != WPN_SPRITE_H {
+        eprintln!(
+            "painted weapon '{name}': {}x{} does not match the {WPN_SPRITE_W}x{WPN_SPRITE_H} the game stamps, skipped",
+            c.w, c.h
+        );
+        return None;
+    }
+    Some(Canvas {
+        w: c.w,
+        h: c.h,
+        px: c.px.clone(),
+        alpha: 1.0,
+    })
+}
 
 /// The player's sheet is baked per gear combination, so it is named per gear
 /// combination too — the starter kit keeps the short name.
@@ -379,6 +426,24 @@ pub fn export_pack(
         ));
     }
 
+    for (name, art) in weapon_sprites() {
+        let img = bake_weapon_sprite(&art);
+        if write_if(&img, dir.join(format!("{name}.png")))? {
+            count += 1;
+        }
+        entries.push(entry_json(
+            &name,
+            "weapons",
+            img.w,
+            img.h,
+            &SlotKindMeta::Static {
+                ax: WPN_GRIP_X,
+                ay: WPN_GRIP_Y,
+            },
+            None,
+        ));
+    }
+
     // stable order, so the editor's list does not shuffle between exports
     let mut rest = slots(sheets);
     rest.sort_by(|a, b| {
@@ -413,6 +478,7 @@ pub fn export_pack(
 fn cat_rank(c: &str) -> usize {
     [
         "actors",
+        "weapons",
         "effects",
         "projectiles",
         "decals",

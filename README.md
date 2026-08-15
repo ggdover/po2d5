@@ -176,11 +176,33 @@ a sprite at all: the 3x5 pixel font, the light buffer and vignette, arc
 lightning, the life/mana orbs and the bars and sockets of the HUD. Those are
 drawn straight onto the frame by code in `game.rs` and `canvas.rs`.
 
+### Painting a weapon
+
+`weapon_*` is a weapon on its own, in a fixed pose: 32x32, grip near the left
+edge, haft running right. Paint one and the game stops drawing that weapon and
+starts **stamping yours** — rotated onto the grip in every frame and facing, so
+one drawing covers all 288 frames of a character sheet.
+
+What the game keeps drawing over it: a bow's string and arrow, a crossbow's
+string and bolt, and the smear a heavy swing drags behind it. So the draw-and-
+loose animation still animates over your limbs.
+
+Two things follow from stamping one image at many angles. Rotation is
+nearest-neighbour, so a design with fine detail reads rougher at 30 degrees than
+the drawn-from-geometry weapon does — chunky shapes hold up best. And an
+untouched reference pose is ignored: every pack ships one, and stamping a
+rotated copy of the weapon the game was going to draw anyway would only make it
+worse, so the game keeps drawing it until you actually paint over it.
+
+After painting, re-bake the character sheets that use the weapon: **+ gear
+sheet** with the re-bake box ticked, or `--add-loadout <gear> --force`.
+
 ### Gear is two different sprites
 
 An `item_*` sprite is only the 16x16 **icon** — the thing lying on the ground, in
-the equipment panel, and in the `G` menu. What the exile is **wielding and
-wearing** is drawn into the character sheet, and because the sheet is baked per
+the equipment panel, and in the `G` menu. It is not what you see while playing:
+a weapon in hand comes from its `weapon_*` sprite (above), and armour is drawn
+into the character sheet, and because the sheet is baked per
 gear combination it is stored per combination: `actor_player` is the starter kit,
 anything else is `actor_player__<helm>__<body>__<weapon>`. Painting an axe icon
 does not change the axe in the exile's hands, and vice versa.
