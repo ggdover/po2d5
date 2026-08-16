@@ -9,6 +9,7 @@
 // ---------------------------------------------------------------------------
 
 use crate::canvas::Canvas;
+use crate::atlas::{biome, Liquid, TileStyle, BIOMES};
 use crate::items::*;
 use crate::util::*;
 use std::collections::HashMap;
@@ -100,9 +101,38 @@ pub enum PropKind {
     Tree,
     Shroom,
     Torch,
+    // -- desert --
+    Cactus,
+    CactusSmall,
+    PalmTree,
+    DeadBush,
+    DesertRock,
+    // -- frost --
+    SnowTree,
+    IceSpike,
+    Snowdrift,
+    FrozenRock,
+    // -- volcanic --
+    LavaRock,
+    MagmaVent,
+    CharredTree,
+    Obsidian,
+    // -- jungle and shore --
+    JungleTree,
+    Fern,
+    Reeds,
+    GlowMushroom,
+    GlowFlower,
+    Coral,
+    // -- salt, fungal, vaal --
+    SaltCrystal,
+    FungalCap,
+    Obelisk,
+    /// laid over liquid so you can cross it; never blocks
+    Bridge,
 }
 
-pub const PROP_KINDS: [PropKind; 8] = [
+pub const PROP_KINDS: [PropKind; 31] = [
     PropKind::Pillar,
     PropKind::PillarBroken,
     PropKind::Rock,
@@ -111,6 +141,29 @@ pub const PROP_KINDS: [PropKind; 8] = [
     PropKind::Tree,
     PropKind::Shroom,
     PropKind::Torch,
+    PropKind::Cactus,
+    PropKind::CactusSmall,
+    PropKind::PalmTree,
+    PropKind::DeadBush,
+    PropKind::DesertRock,
+    PropKind::SnowTree,
+    PropKind::IceSpike,
+    PropKind::Snowdrift,
+    PropKind::FrozenRock,
+    PropKind::LavaRock,
+    PropKind::MagmaVent,
+    PropKind::CharredTree,
+    PropKind::Obsidian,
+    PropKind::JungleTree,
+    PropKind::Fern,
+    PropKind::Reeds,
+    PropKind::GlowMushroom,
+    PropKind::GlowFlower,
+    PropKind::Coral,
+    PropKind::SaltCrystal,
+    PropKind::FungalCap,
+    PropKind::Obelisk,
+    PropKind::Bridge,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -140,6 +193,14 @@ pub enum ActorKind {
     Archer,
     Cultist,
     Bloater,
+    /// the things that are not people — see `bake_critter`
+    Scorpion,
+    Serpent,
+    Beetle,
+    FrostWisp,
+    MagmaHound,
+    /// feral, but still a person shape
+    Stalker,
 }
 
 // ---------------------------------------------------------------------------
@@ -378,6 +439,48 @@ pub fn actor_def(kind: ActorKind) -> ActorDef {
                 glow: Some(hex("#c86bff")),
                 smear: None,
             },
+            wpn: None,
+            helm: None,
+            body: None,
+            wpn_sprite: None,
+            wpn_sprite_flipped: None,
+        },
+        // a jungle stalker keeps the human shape, but nothing else about it
+        ActorKind::Stalker => ActorDef {
+            player: false,
+            hunch: true,
+            arms_forward: true,
+            robe: false,
+            pal: Pal {
+                cloth: hex("#2f4a2c"),
+                cloth_d: hex("#1f3220"),
+                hood: hex("#6a8a4a"),
+                hood_d: hex("#47643a"),
+                pants: hex("#2a3a26"),
+                boots: hex("#22301f"),
+                skin: hex("#6a8a4a"),
+                sleeve: hex("#3d6234"),
+                trim: hex("#b0602a"),
+                eyes: hex("#ffd24a"),
+                face: hex("#22301c"),
+                belt: Some(hex("#5a4426")),
+                scarf: None,
+                glow: None,
+                smear: None,
+            },
+            wpn: None,
+            helm: None,
+            body: None,
+            wpn_sprite: None,
+            wpn_sprite_flipped: None,
+        },
+        // the critters never come through here
+        _ => ActorDef {
+            player: false,
+            hunch: false,
+            arms_forward: false,
+            robe: false,
+            pal: player_pal(),
             wpn: None,
             helm: None,
             body: None,
@@ -2149,6 +2252,19 @@ fn bake_projectile(kind: ProjKind) -> Sheet {
                 g.px1(ox + 3.0, 4.0 + rnd.next() * 4.0, hex("#c8b03c"));
                 g.alpha = 1.0;
             }
+            ProjKind::Venom => {
+                // a gobbet of something that should not touch skin
+                g.fill_ellipse(13.0, 6.0, 4.0, 3.0, hex("#3f6a24"));
+                g.fill_ellipse(13.0, 6.0, 2.6, 2.0, hex("#7ab53a"));
+                g.px1(12.0, 5.0, hex("#d4ff8a"));
+                for _ in 0..4 {
+                    g.px1(
+                        4.0 + rnd.next() * 6.0,
+                        4.0 + rnd.next() * 5.0,
+                        hex("#3f6a24"),
+                    );
+                }
+            }
             ProjKind::BallLightning => {
                 // a fat slow orb with current crawling round its rim
                 g.fill_circle(ox + 10.0, 6.0, 5.0, hex("#8a7a1a"));
@@ -2414,16 +2530,24 @@ fn diamond_row(y: i32) -> f32 {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct TileOpts {
-    crack: bool,
-    moss: bool,
-    blood: bool,
-}
+/// how tall a wall block stands above the ground it sits on
+pub const WALL_H: i32 = 18;
 
-fn bake_tile(seed: u32, base: Rgba, opts: TileOpts) -> Canvas {
+/// One ground tile of a biome. `accent` is the patch colour laid over the base
+/// (moss, snow, scorch); `style` is what the ground itself is made of.
+fn bake_tile(seed: u32, base: Rgba, style: TileStyle, accent: Option<Rgba>) -> Canvas {
     let mut g = Canvas::new(32, 16);
     let mut rnd = Mulberry32::new(seed);
+    // grain: how speckled the surface is, and how far the speckles stray
+    let (grit, spread) = match style {
+        TileStyle::Rock | TileStyle::Ash => (0.13, 0.24),
+        TileStyle::Sand => (0.22, 0.10),
+        TileStyle::Snow => (0.10, 0.07),
+        TileStyle::Basalt => (0.18, 0.30),
+        TileStyle::Jungle => (0.26, 0.22),
+        TileStyle::Salt => (0.12, 0.09),
+        TileStyle::Fungal => (0.16, 0.26),
+    };
     for y in 0..16 {
         let hw = diamond_row(y);
         let x0 = (16.0 - hw).ceil() as i32;
@@ -2431,120 +2555,281 @@ fn bake_tile(seed: u32, base: Rgba, opts: TileOpts) -> Canvas {
         for x in x0..=x1 {
             let mut col = base;
             let r = rnd.next();
-            if r < 0.06 {
-                col = shade(base, 0.75);
-            } else if r < 0.11 {
-                col = shade(base, 1.18);
-            } else if r < 0.13 {
-                col = shade(base, 0.6);
+            if r < grit * 0.45 {
+                col = shade(base, 1.0 - spread);
+            } else if r < grit * 0.85 {
+                col = shade(base, 1.0 + spread * 0.8);
+            } else if r < grit {
+                col = shade(base, 1.0 - spread * 1.6);
             }
             g.px1(x as f32, y as f32, col);
         }
     }
-    // top-left edge light, bottom-right edge dark
+    // top-left edge light, bottom-right edge dark: the tile reads as a facet
     for y in 0..8 {
         let hw = diamond_row(y);
-        g.px1((16.0 - hw).ceil(), y as f32, shade(base, 1.3));
+        g.px1((16.0 - hw).ceil(), y as f32, shade(base, 1.22));
     }
     for y in 8..16 {
         let hw = diamond_row(y);
-        g.px1((16.0 + hw).floor() - 1.0, y as f32, shade(base, 0.62));
+        g.px1((16.0 + hw).floor() - 1.0, y as f32, shade(base, 0.72));
     }
-    if opts.crack {
-        let mut x = 8.0 + rnd.next() * 14.0;
-        let mut y = 3.0 + rnd.next() * 8.0;
-        for _ in 0..5 {
-            let nx = x + rnd.next() * 4.0 - 1.0;
-            let ny = y + rnd.next() * 3.0 - 1.0;
-            g.pline(x, y, nx, ny, shade(base, 0.45), 1);
-            x = nx;
-            y = ny;
+
+    match style {
+        TileStyle::Rock | TileStyle::Ash => {
+            if rnd.next() < 0.5 {
+                let mut x = 8.0 + rnd.next() * 14.0;
+                let mut y = 3.0 + rnd.next() * 8.0;
+                for _ in 0..5 {
+                    let nx = x + rnd.next() * 4.0 - 1.0;
+                    let ny = y + rnd.next() * 3.0 - 1.0;
+                    g.pline(x, y, nx, ny, shade(base, 0.5), 1);
+                    x = nx;
+                    y = ny;
+                }
+            }
+            if style == TileStyle::Ash {
+                // drifts of ash lying along the facet
+                for _ in 0..4 {
+                    let y = rnd.randi(3, 12);
+                    let hw = diamond_row(y);
+                    let x = 16.0 - hw + rnd.next() * hw * 1.6;
+                    g.p(x, y as f32, shade(base, 1.3), rnd.randi(2, 5), 1);
+                }
+            }
+        }
+        TileStyle::Sand => {
+            // wind ripples, running along the grain of the diamond
+            for _ in 0..3 {
+                let y = rnd.randi(2, 13);
+                let hw = diamond_row(y);
+                let x = 16.0 - hw + rnd.next() * hw;
+                let len = 3 + rnd.randi(0, 6);
+                g.p(x, y as f32, shade(base, 0.88), len, 1);
+                g.p(x + 1.0, y as f32 - 1.0, shade(base, 1.12), len - 1, 1);
+            }
+        }
+        TileStyle::Snow => {
+            // a few hard sparkles, and nothing else — snow is a flat white lie
+            for _ in 0..3 {
+                let y = rnd.randi(2, 13);
+                let hw = diamond_row(y);
+                let x = 16.0 - hw + rnd.next() * hw * 2.0;
+                g.px1(x, y as f32, hex("#ffffff"));
+            }
+            if rnd.next() < 0.25 {
+                // black ice showing through
+                let y = rnd.randi(5, 11);
+                let hw = diamond_row(y);
+                let x = 16.0 - hw + rnd.next() * hw;
+                g.p(x, y as f32, shade(base, 0.72), rnd.randi(3, 6), 1);
+            }
+        }
+        TileStyle::Basalt => {
+            // angular fracture, and once in a while the heat below shows
+            let cx = 10.0 + rnd.next() * 12.0;
+            let cy = 4.0 + rnd.next() * 7.0;
+            for i in 0..3 {
+                let a = rnd.next() * TAU;
+                g.pline(
+                    cx,
+                    cy,
+                    cx + a.cos() * (3.0 + i as f32),
+                    cy + a.sin() * (2.0 + i as f32) * 0.5,
+                    shade(base, 0.5),
+                    1,
+                );
+            }
+            if rnd.next() < 0.18 {
+                g.px1(cx, cy, hex("#c03a10"));
+                g.px1(cx + 1.0, cy, hex("#e0561f"));
+            }
+        }
+        TileStyle::Jungle => {
+            // leaf litter and roots
+            for _ in 0..5 {
+                let y = rnd.randi(2, 13);
+                let hw = diamond_row(y);
+                let x = 16.0 - hw + rnd.next() * hw * 1.8;
+                let c = if rnd.next() < 0.5 {
+                    shade(base, 1.35)
+                } else {
+                    hex("#4a3a1e")
+                };
+                g.p(x, y as f32, c, rnd.randi(1, 3), 1);
+            }
+        }
+        TileStyle::Salt => {
+            // a polygon of crust, drawn as three straight cracks
+            for _ in 0..3 {
+                let y0 = rnd.randi(3, 12) as f32;
+                let hw = diamond_row(y0 as i32);
+                let x0 = 16.0 - hw + rnd.next() * hw * 1.6;
+                let len = 4.0 + rnd.next() * 7.0;
+                let dy = (rnd.next() - 0.5) * 4.0;
+                g.pline(x0, y0, x0 + len, y0 + dy, shade(base, 0.78), 1);
+            }
+        }
+        TileStyle::Fungal => {
+            // spores caught in the dark
+            for _ in 0..4 {
+                let y = rnd.randi(2, 13);
+                let hw = diamond_row(y);
+                let x = 16.0 - hw + rnd.next() * hw * 2.0;
+                let c = if rnd.next() < 0.5 {
+                    hex("#6a4a8a")
+                } else {
+                    hex("#3a7a7a")
+                };
+                g.px1(x, y as f32, c);
+            }
         }
     }
-    if opts.moss {
-        for _ in 0..26 {
+
+    if let Some(a) = accent {
+        let n = match style {
+            TileStyle::Snow | TileStyle::Salt => 16,
+            _ => 26,
+        };
+        for _ in 0..n {
             let y = rnd.randi(2, 13);
             let hw = diamond_row(y);
             let x = 16.0 - hw + rnd.next() * hw * 2.0;
-            let col = if rnd.next() < 0.6 {
-                hex("#2c3a24")
-            } else {
-                hex("#39492c")
-            };
+            let col = if rnd.next() < 0.6 { a } else { shade(a, 1.25) };
             let w = if rnd.next() < 0.4 { 2 } else { 1 };
             g.p(x, y as f32, col, w, 1);
-        }
-    }
-    if opts.blood {
-        let bx = 10.0 + rnd.next() * 12.0;
-        let by = 4.0 + rnd.next() * 7.0;
-        for _ in 0..14 {
-            let a = rnd.next() * TAU;
-            let r = rnd.next().powf(0.6) * 5.0;
-            let col = if rnd.next() < 0.6 {
-                hex("#43121a")
-            } else {
-                hex("#571a1e")
-            };
-            g.px1(bx + a.cos() * r, by + a.sin() * r * 0.5, col);
         }
     }
     g
 }
 
-fn bake_tiles() -> Vec<Canvas> {
-    let bases = [
-        hex("#242230"),
-        hex("#262433"),
-        hex("#22202d"),
-        hex("#282536"),
-        hex("#232132"),
-        hex("#252334"),
-    ];
+/// The ten variants a biome's ground is drawn from: six of plain floor, two
+/// patched with the biome's first accent, two with its second.
+fn bake_biome_tiles(def: &crate::atlas::BiomeDef) -> Vec<Canvas> {
     let mut tiles = Vec::new();
-    for i in 0..6 {
-        tiles.push(bake_tile(
-            (i * 101 + 7) as u32,
-            bases[i as usize],
-            TileOpts {
-                crack: i % 2 == 0,
-                ..Default::default()
-            },
-        ));
+    for i in 0..6u32 {
+        let base = shade(def.ground, 0.94 + (i as f64) * 0.024);
+        tiles.push(bake_tile(i * 101 + 7, base, def.style, None));
     }
-    tiles.push(bake_tile(
-        701,
-        hex("#232430"),
-        TileOpts {
-            moss: true,
-            ..Default::default()
-        },
-    ));
-    tiles.push(bake_tile(
-        809,
-        hex("#212430"),
-        TileOpts {
-            moss: true,
-            ..Default::default()
-        },
-    ));
-    tiles.push(bake_tile(
-        907,
-        hex("#262230"),
-        TileOpts {
-            blood: true,
-            ..Default::default()
-        },
-    ));
-    tiles.push(bake_tile(
-        1013,
-        hex("#252132"),
-        TileOpts {
-            blood: true,
-            ..Default::default()
-        },
-    ));
+    tiles.push(bake_tile(701, def.ground, def.style, Some(def.accent_a)));
+    tiles.push(bake_tile(809, def.ground, def.style, Some(def.accent_a)));
+    tiles.push(bake_tile(907, def.ground, def.style, Some(def.accent_b)));
+    tiles.push(bake_tile(1013, def.ground, def.style, Some(def.accent_b)));
     tiles
+}
+
+/// Water, lava, swamp or glowing shallows, in a few frames so it moves.
+fn bake_liquid_tiles(l: Liquid) -> Vec<Canvas> {
+    let (surface, deep, hi) = l.cols();
+    let mut out = Vec::new();
+    for f in 0..4u32 {
+        let mut g = Canvas::new(32, 16);
+        let mut rnd = Mulberry32::new(f * 733 + 17);
+        // a body of liquid has to tile seamlessly, so the tile is nearly flat:
+        // any gradient inside it would draw a grid across the whole lake
+        for y in 0..16 {
+            let hw = diamond_row(y);
+            let x0 = (16.0 - hw).ceil() as i32;
+            let x1 = (16.0 + hw).floor() as i32 - 1;
+            for x in x0..=x1 {
+                let r = rnd.next();
+                let col = if r < 0.16 {
+                    deep
+                } else if r < 0.22 {
+                    shade(surface, 1.12)
+                } else {
+                    surface
+                };
+                g.px1(x as f32, y as f32, col);
+            }
+        }
+        // the light caught on the surface, drifting frame to frame
+        let ph = f as f32 * TAU / 4.0;
+        for i in 0..3 {
+            let y = 4.0 + i as f32 * 4.0 + (ph + i as f32 * 2.1).sin() * 1.4;
+            let hw = diamond_row(y as i32);
+            let x = 16.0 - hw * 0.5 + (ph * 0.8 + i as f32 * 1.7).cos() * hw * 0.6;
+            g.p(x, y, hi, 2 + (i % 2), 1);
+        }
+        if l == Liquid::Lava {
+            // crust floating on the top
+            for _ in 0..3 {
+                let y = rnd.randi(3, 12);
+                let hw = diamond_row(y);
+                let x = 16.0 - hw + rnd.next() * hw * 1.5;
+                g.p(x, y as f32, hex("#3a1a12"), rnd.randi(2, 5), 1);
+            }
+        }
+        out.push(g);
+    }
+    out
+}
+
+/// A block of the biome's rock, one tile square, standing `WALL_H` tall. The
+/// top face sits where the ground tile would be and the two near faces hang
+/// down toward the viewer, which is what makes a corridor read as a corridor.
+fn bake_wall_block(def: &crate::atlas::BiomeDef) -> Art {
+    let hgt = 16 + WALL_H;
+    let mut g = Canvas::new(32, hgt);
+    let top = def.wall_top;
+    let side_l = shade(def.wall_side, 1.12);
+    let side_r = shade(def.wall_side, 0.82);
+    let mut rnd = Mulberry32::new(0x5A17 ^ (top[0] as u32) << 8 ^ top[1] as u32);
+
+    // the two faces first, so the top can sit cleanly on them
+    for x in 0..32 {
+        let edge = if x < 16 { 8.0 + x as f32 * 0.5 } else { 8.0 + (31 - x) as f32 * 0.5 };
+        let col = if x < 16 { side_l } else { side_r };
+        for y in 0..WALL_H {
+            let yy = edge + y as f32;
+            let mut c = col;
+            let r = rnd.next();
+            if r < 0.08 {
+                c = shade(col, 0.8);
+            } else if r < 0.14 {
+                c = shade(col, 1.15);
+            }
+            // darker toward the foot, so the block has weight
+            let k = 1.0 - (y as f64 / WALL_H as f64) * 0.30;
+            g.px1(x as f32, yy, shade(c, k));
+        }
+    }
+    // top face
+    for y in 0..16 {
+        let hw = diamond_row(y);
+        let x0 = (16.0 - hw).ceil() as i32;
+        let x1 = (16.0 + hw).floor() as i32 - 1;
+        for x in x0..=x1 {
+            let mut c = top;
+            let r = rnd.next();
+            if r < 0.09 {
+                c = shade(top, 0.86);
+            } else if r < 0.15 {
+                c = shade(top, 1.14);
+            }
+            g.px1(x as f32, y as f32, c);
+        }
+    }
+    // the bright lip along the north-west edges, and the dark seam at the front
+    for y in 0..8 {
+        let hw = diamond_row(y);
+        g.px1((16.0 - hw).ceil(), y as f32, shade(top, 1.3));
+        g.px1((16.0 + hw).floor() - 1.0, y as f32, shade(top, 1.12));
+    }
+    for y in 8..16 {
+        let hw = diamond_row(y);
+        g.px1((16.0 - hw).ceil(), y as f32, shade(top, 0.94));
+        g.px1((16.0 + hw).floor() - 1.0, y as f32, shade(top, 0.86));
+    }
+    // the corner where the two faces meet
+    for y in 0..WALL_H {
+        g.px1(16.0, 16.0 + y as f32, shade(def.wall_side, 0.7));
+    }
+    Art {
+        img: g,
+        ax: 16.0,
+        ay: WALL_H as f32,
+    }
 }
 
 fn bake_prop(name: PropKind) -> PropDef {
@@ -2740,6 +3025,544 @@ fn bake_prop(name: PropKind) -> PropDef {
                 r: 0.22,
                 torch: true,
                 light: Some((72.0, rgba(255, 168, 72, 0.75))),
+            }
+        }
+
+        // ================================================================
+        // DESERT
+        // ================================================================
+        PropKind::Cactus => {
+            // a saguaro: ribbed column, two arms, and spines all over it
+            let mut g = Canvas::new(22, 42);
+            let body = hex("#3f7a45");
+            let lite = hex("#569a55");
+            let dark = hex("#2a5630");
+            let column = |g: &mut Canvas, x: f32, y0: f32, y1: f32, w: f32| {
+                for y in y0 as i32..y1 as i32 {
+                    g.p(x, y as f32, body, w as i32, 1);
+                    g.p(x, y as f32, lite, 1, 1);
+                    g.p(x + w - 1.0, y as f32, dark, 1, 1);
+                }
+            };
+            column(&mut g, 8.0, 6.0, 40.0, 6.0);
+            g.fill_ellipse(11.0, 6.0, 3.0, 2.0, lite);
+            // the arms: out, then up
+            column(&mut g, 3.0, 20.0, 32.0, 4.0);
+            g.p(4.0, 20.0, body, 6, 3);
+            g.fill_ellipse(5.0, 20.0, 2.0, 1.5, lite);
+            column(&mut g, 15.0, 15.0, 30.0, 4.0);
+            g.p(12.0, 15.0, body, 6, 3);
+            g.fill_ellipse(17.0, 15.0, 2.0, 1.5, lite);
+            let mut rnd = Mulberry32::new(311);
+            for _ in 0..26 {
+                let x = 3.0 + rnd.next() * 16.0;
+                let y = 8.0 + rnd.next() * 30.0;
+                g.px1(x, y, hex("#e8e0b0"));
+            }
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 11.0, ay: 40.0 },
+                r: 0.34,
+                torch: false,
+                light: None,
+            }
+        }
+        PropKind::CactusSmall => {
+            // a barrel cactus, flowering
+            let mut g = Canvas::new(16, 15);
+            g.fill_ellipse(8.0, 10.0, 6.0, 5.0, hex("#3f7a45"));
+            g.fill_ellipse(7.0, 9.0, 4.0, 3.5, hex("#569a55"));
+            for i in 0..5 {
+                let x = 3.0 + i as f32 * 2.5;
+                g.pline(x, 5.0, x, 14.0, hex("#2a5630"), 1);
+            }
+            let mut rnd = Mulberry32::new(97);
+            for _ in 0..10 {
+                g.px1(3.0 + rnd.next() * 10.0, 6.0 + rnd.next() * 8.0, hex("#e8e0b0"));
+            }
+            g.p(6.0, 3.0, hex("#e0603c"), 3, 2);
+            g.px1(7.0, 2.0, hex("#ffb07a"));
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 8.0, ay: 14.0 },
+                r: 0.0,
+                torch: false,
+                light: None,
+            }
+        }
+        PropKind::PalmTree => {
+            // leaning trunk, a crown of fronds and a couple of dates
+            let mut g = Canvas::new(30, 46);
+            let trunk = hex("#6b5030");
+            let trunk_d = hex("#4a3620");
+            for y in 10..44 {
+                let t = (y - 10) as f32 / 34.0;
+                let x = 15.0 - (1.0 - t) * 5.0;
+                g.p(x, y as f32, trunk, 4, 1);
+                g.p(x + 3.0, y as f32, trunk_d, 1, 1);
+                if (y - 10) % 4 == 0 {
+                    g.p(x, y as f32, hex("#84663f"), 4, 1);
+                }
+            }
+            let leaf = hex("#3f8a45");
+            let leaf_d = hex("#2a6030");
+            let leaf_l = hex("#63b05a");
+            for i in 0..7 {
+                let a = -PI + i as f32 * (PI / 6.0);
+                let (cx, cy) = (10.0f32, 10.0f32);
+                for s in 0..9 {
+                    let t = s as f32 / 8.0;
+                    let x = cx + a.cos() * t * 11.0;
+                    let y = cy + a.sin() * t * 6.0 + t * t * 5.0;
+                    let c = if s < 3 { leaf_l } else if s < 6 { leaf } else { leaf_d };
+                    g.p(x, y, c, 2, 2);
+                }
+            }
+            g.fill_ellipse(10.0, 10.0, 3.0, 2.0, leaf_d);
+            g.px1(9.0, 12.0, hex("#b0602a"));
+            g.px1(11.0, 13.0, hex("#b0602a"));
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 15.0, ay: 44.0 },
+                r: 0.3,
+                torch: false,
+                light: None,
+            }
+        }
+        PropKind::DeadBush => {
+            let mut g = Canvas::new(18, 14);
+            let mut rnd = Mulberry32::new(413);
+            for _ in 0..12 {
+                let x = 9.0 + (rnd.next() - 0.5) * 10.0;
+                let y = 12.0;
+                let x1 = x + (rnd.next() - 0.5) * 9.0;
+                let y1 = 2.0 + rnd.next() * 6.0;
+                let col = if rnd.next() < 0.5 { hex("#8a7048") } else { hex("#5f4c30") };
+                g.pline(x, y, x1, y1, col, 1);
+            }
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 9.0, ay: 12.0 },
+                r: 0.0,
+                torch: false,
+                light: None,
+            }
+        }
+        PropKind::DesertRock => {
+            let mut g = Canvas::new(24, 18);
+            g.fill_ellipse(12.0, 12.0, 11.0, 6.0, hex("#8a6f44"));
+            g.fill_ellipse(11.0, 10.0, 8.0, 5.0, hex("#a8875a"));
+            g.fill_ellipse(10.0, 8.0, 5.0, 3.0, hex("#c2a373"));
+            // wind-cut bands
+            g.p(3.0, 11.0, hex("#7a6038"), 16, 1);
+            g.p(5.0, 14.0, hex("#7a6038"), 13, 1);
+            g.p(6.0, 6.0, hex("#d8bc8a"), 6, 1);
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 12.0, ay: 16.0 },
+                r: 0.42,
+                torch: false,
+                light: None,
+            }
+        }
+        // ================================================================
+        // FROST
+        // ================================================================
+        PropKind::SnowTree => {
+            // a conifer wearing more snow than needles
+            let mut g = Canvas::new(24, 42);
+            g.p(11.0, 30.0, hex("#3a2e22"), 3, 10);
+            let green = [hex("#24503a"), hex("#2e6446"), hex("#1c4030")];
+            for tier in 0..4 {
+                let y = 6.0 + tier as f32 * 7.0;
+                let w = 5.0 + tier as f32 * 3.0;
+                for k in 0..8 {
+                    let yy = y + k as f32;
+                    let ww = w * (k as f32 / 8.0) + 2.0;
+                    g.p(12.0 - ww, yy, green[tier % 3], (ww * 2.0) as i32, 1);
+                }
+                // snow sitting on the shoulders of each tier
+                for k in 0..3 {
+                    let yy = y + k as f32;
+                    let ww = w * ((k + 1) as f32 / 8.0) + 2.0;
+                    g.p(12.0 - ww, yy, hex("#e4eef8"), (ww * 2.0) as i32, 1);
+                }
+            }
+            g.p(11.0, 3.0, hex("#e4eef8"), 2, 4);
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 12.0, ay: 40.0 },
+                r: 0.34,
+                torch: false,
+                light: None,
+            }
+        }
+        PropKind::IceSpike => {
+            // a shard of blue ice out of the ground, lit from inside
+            let mut g = Canvas::new(18, 32);
+            let ice = hex("#8fc8e8");
+            let ice_l = hex("#d8f0ff");
+            let ice_d = hex("#4a86ac");
+            for y in 4..30 {
+                let t = (y - 4) as f32 / 26.0;
+                let hw = 1.0 + t * 5.0;
+                g.p(9.0 - hw, y as f32, ice, (hw * 2.0) as i32, 1);
+                g.p(9.0 - hw, y as f32, ice_l, 2, 1);
+                g.p(9.0 + hw - 2.0, y as f32, ice_d, 2, 1);
+            }
+            g.p(6.0, 20.0, ice_d, 2, 10);
+            g.p(11.0, 16.0, ice_l, 1, 8);
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 9.0, ay: 30.0 },
+                r: 0.32,
+                torch: false,
+                light: Some((26.0, rgba(150, 210, 255, 0.35))),
+            }
+        }
+        PropKind::Snowdrift => {
+            let mut g = Canvas::new(26, 12);
+            g.fill_ellipse(13.0, 9.0, 12.0, 4.0, hex("#c8d8e8"));
+            g.fill_ellipse(11.0, 7.0, 9.0, 3.0, hex("#e4eef8"));
+            g.fill_ellipse(16.0, 8.0, 5.0, 2.0, hex("#f4fbff"));
+            PropDef {
+                art: Art { img: g, ax: 13.0, ay: 11.0 },
+                r: 0.0,
+                torch: false,
+                light: None,
+            }
+        }
+        PropKind::FrozenRock => {
+            let mut g = Canvas::new(20, 14);
+            g.fill_ellipse(10.0, 9.0, 9.0, 5.0, hex("#4a5464"));
+            g.fill_ellipse(9.0, 7.0, 6.0, 3.5, hex("#606c7e"));
+            g.p(4.0, 5.0, hex("#c8d8e8"), 6, 2);
+            g.p(12.0, 9.0, hex("#8fc8e8"), 5, 2);
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 10.0, ay: 12.0 },
+                r: 0.4,
+                torch: false,
+                light: None,
+            }
+        }
+        // ================================================================
+        // VOLCANIC
+        // ================================================================
+        PropKind::LavaRock => {
+            // black stone with the fire still in the cracks
+            let mut g = Canvas::new(22, 18);
+            g.fill_ellipse(11.0, 12.0, 10.0, 6.0, hex("#241a1e"));
+            g.fill_ellipse(10.0, 10.0, 7.0, 4.5, hex("#3a2a2e"));
+            g.fill_ellipse(9.0, 8.0, 4.0, 2.5, hex("#4a3438"));
+            let mut rnd = Mulberry32::new(613);
+            for _ in 0..5 {
+                let x = 5.0 + rnd.next() * 12.0;
+                let y = 7.0 + rnd.next() * 8.0;
+                let x1 = x + (rnd.next() - 0.5) * 6.0;
+                let y1 = y + (rnd.next() - 0.5) * 4.0;
+                g.pline(x, y, x1, y1, hex("#e0561f"), 1);
+                g.px1(x, y, hex("#ffd27a"));
+            }
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 11.0, ay: 16.0 },
+                r: 0.42,
+                torch: false,
+                light: Some((30.0, rgba(255, 120, 40, 0.5))),
+            }
+        }
+        PropKind::MagmaVent => {
+            // a hole in the crust with something bright a long way down
+            let mut g = Canvas::new(22, 16);
+            g.fill_ellipse(11.0, 11.0, 10.0, 5.0, hex("#241a1e"));
+            g.fill_ellipse(11.0, 11.0, 8.0, 4.0, hex("#5a2010"));
+            g.fill_ellipse(11.0, 11.0, 6.0, 3.0, hex("#c03a10"));
+            g.fill_ellipse(11.0, 11.0, 4.0, 2.0, hex("#ff8a2a"));
+            g.fill_ellipse(11.0, 11.0, 2.0, 1.0, hex("#ffe0a0"));
+            PropDef {
+                art: Art { img: g, ax: 11.0, ay: 14.0 },
+                r: 0.0,
+                torch: true,
+                light: Some((60.0, rgba(255, 130, 45, 0.8))),
+            }
+        }
+        PropKind::CharredTree => {
+            let mut g = Canvas::new(22, 38);
+            let mut rnd = Mulberry32::new(719);
+            g.p(10.0, 14.0, hex("#1c1618"), 3, 22);
+            g.p(10.0, 14.0, hex("#2c2426"), 1, 22);
+            for _ in 0..7 {
+                let y = 6.0 + rnd.next() * 16.0;
+                let dir = if rnd.next() < 0.5 { -1.0 } else { 1.0 };
+                let len = 4.0 + rnd.next() * 6.0;
+                g.pline(11.0, y, 11.0 + dir * len, y - 3.0 - rnd.next() * 5.0, hex("#241c1e"), 1);
+            }
+            g.px1(11.0, 18.0, hex("#e0561f"));
+            g.px1(12.0, 26.0, hex("#a03010"));
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 11.0, ay: 36.0 },
+                r: 0.3,
+                torch: false,
+                light: None,
+            }
+        }
+        PropKind::Obsidian => {
+            // shards of black glass, catching what light there is
+            let mut g = Canvas::new(18, 24);
+            let dark = hex("#14101a");
+            let mid = hex("#241c30");
+            let lite = hex("#4a3a60");
+            for (x, h, w) in [(3.0f32, 12.0f32, 4.0f32), (7.0, 20.0, 5.0), (12.0, 14.0, 4.0)] {
+                for y in 0..h as i32 {
+                    let yy = 22.0 - y as f32;
+                    let ww = w * (1.0 - y as f32 / h) + 1.0;
+                    g.p(x, yy, mid, ww as i32, 1);
+                    g.p(x, yy, lite, 1, 1);
+                    g.p(x + ww - 1.0, yy, dark, 1, 1);
+                }
+            }
+            g.px1(8.0, 6.0, hex("#8a6ab0"));
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 9.0, ay: 22.0 },
+                r: 0.35,
+                torch: false,
+                light: None,
+            }
+        }
+        // ================================================================
+        // JUNGLE AND SHORE
+        // ================================================================
+        PropKind::JungleTree => {
+            // a broad wet canopy on a buttressed trunk
+            let mut g = Canvas::new(34, 52);
+            let trunk = hex("#4a3a24");
+            for y in 24..50 {
+                g.p(15.0, y as f32, trunk, 5, 1);
+                g.p(15.0, y as f32, hex("#5f4a2e"), 2, 1);
+                g.p(19.0, y as f32, hex("#332615"), 1, 1);
+            }
+            // buttress roots
+            g.pline(15.0, 44.0, 10.0, 50.0, hex("#40311e"), 2);
+            g.pline(19.0, 44.0, 24.0, 50.0, hex("#40311e"), 2);
+            let leaf = [hex("#2f6a33"), hex("#3f8a45"), hex("#245026")];
+            let mut rnd = Mulberry32::new(823);
+            for i in 0..16 {
+                let a = rnd.next() * TAU;
+                let r = 4.0 + rnd.next() * 11.0;
+                let x = 17.0 + a.cos() * r;
+                let y = 14.0 + a.sin() * r * 0.62;
+                g.fill_ellipse(x, y, 5.0 + rnd.next() * 3.0, 3.0 + rnd.next() * 2.0, leaf[i % 3]);
+            }
+            g.fill_ellipse(14.0, 10.0, 6.0, 3.0, hex("#57a85a"));
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 17.0, ay: 50.0 },
+                r: 0.4,
+                torch: false,
+                light: None,
+            }
+        }
+        PropKind::Fern => {
+            let mut g = Canvas::new(24, 18);
+            let leaf = [hex("#3f8a45"), hex("#2f6a33"), hex("#57a85a")];
+            for i in 0..7 {
+                let a = -PI + 0.32 + i as f32 * (PI - 0.64) / 6.0;
+                for s in 1..7 {
+                    let t = s as f32 / 6.0;
+                    let x = 12.0 + a.cos() * t * 10.0;
+                    let y = 16.0 + a.sin() * t * 12.0;
+                    g.p(x, y, leaf[(i + s) % 3], 2, 1);
+                }
+            }
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 12.0, ay: 16.0 },
+                r: 0.0,
+                torch: false,
+                light: None,
+            }
+        }
+        PropKind::Reeds => {
+            let mut g = Canvas::new(20, 24);
+            let mut rnd = Mulberry32::new(929);
+            for _ in 0..11 {
+                let x = 3.0 + rnd.next() * 14.0;
+                let h = 10.0 + rnd.next() * 11.0;
+                let lean = (rnd.next() - 0.5) * 5.0;
+                let col = if rnd.next() < 0.5 { hex("#5f7a3a") } else { hex("#7a9450") };
+                g.pline(x, 22.0, x + lean, 22.0 - h, col, 1);
+                if rnd.next() < 0.4 {
+                    g.p(x + lean - 0.5, 22.0 - h - 2.0, hex("#8a6a3a"), 2, 3);
+                }
+            }
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 10.0, ay: 22.0 },
+                r: 0.0,
+                torch: false,
+                light: None,
+            }
+        }
+        PropKind::GlowMushroom => {
+            let mut g = Canvas::new(18, 24);
+            g.p(8.0, 12.0, hex("#c8bcd8"), 3, 10);
+            g.p(8.0, 12.0, hex("#eae0f4"), 1, 10);
+            g.fill_ellipse(9.0, 10.0, 8.0, 5.0, hex("#1f6a78"));
+            g.fill_ellipse(9.0, 9.0, 7.0, 4.0, hex("#2f9ca8"));
+            g.fill_ellipse(8.0, 8.0, 4.0, 2.5, hex("#7affe0"));
+            let mut rnd = Mulberry32::new(1031);
+            for _ in 0..7 {
+                g.px1(3.0 + rnd.next() * 12.0, 6.0 + rnd.next() * 6.0, hex("#d8fff4"));
+            }
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 9.0, ay: 22.0 },
+                r: 0.0,
+                torch: false,
+                light: Some((34.0, rgba(90, 230, 210, 0.55))),
+            }
+        }
+        PropKind::GlowFlower => {
+            let mut g = Canvas::new(16, 16);
+            g.pline(8.0, 14.0, 8.0, 7.0, hex("#3f7a45"), 1);
+            for i in 0..6 {
+                let a = i as f32 * TAU / 6.0;
+                g.p(8.0 + a.cos() * 3.0, 6.0 + a.sin() * 2.4, hex("#c86bff"), 2, 2);
+            }
+            g.fill_circle(8.0, 6.0, 2.0, hex("#f0d8ff"));
+            g.px1(8.0, 6.0, hex("#ffffff"));
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 8.0, ay: 14.0 },
+                r: 0.0,
+                torch: false,
+                light: Some((24.0, rgba(190, 120, 255, 0.45))),
+            }
+        }
+        PropKind::Coral => {
+            let mut g = Canvas::new(20, 22);
+            let cols = [hex("#c8567a"), hex("#e07a9a"), hex("#8a3a5a")];
+            let mut rnd = Mulberry32::new(1123);
+            for i in 0..5 {
+                let x = 4.0 + i as f32 * 3.0;
+                let mut cx = x;
+                let mut cy = 20.0;
+                let h = 8.0 + rnd.next() * 9.0;
+                for s in 0..(h as i32) {
+                    cx += (rnd.next() - 0.5) * 1.4;
+                    cy -= 1.0;
+                    g.p(cx, cy, cols[(i + s as usize) % 3], 2, 1);
+                }
+                g.fill_circle(cx, cy, 1.5, hex("#ffb0c8"));
+            }
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 10.0, ay: 20.0 },
+                r: 0.3,
+                torch: false,
+                light: None,
+            }
+        }
+        // ================================================================
+        // SALT, FUNGAL, VAAL
+        // ================================================================
+        PropKind::SaltCrystal => {
+            let mut g = Canvas::new(20, 26);
+            let pale = hex("#e8e4d0");
+            let mid = hex("#c8c2ac");
+            let dark = hex("#9a927c");
+            for (x, h, w) in [(3.0f32, 14.0f32, 4.0f32), (8.0, 22.0, 5.0), (14.0, 11.0, 3.0)] {
+                for y in 0..h as i32 {
+                    let yy = 24.0 - y as f32;
+                    let ww = w * (1.0 - y as f32 / h) + 1.0;
+                    g.p(x, yy, mid, ww as i32, 1);
+                    g.p(x, yy, pale, 1, 1);
+                    g.p(x + ww - 1.0, yy, dark, 1, 1);
+                }
+            }
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 10.0, ay: 24.0 },
+                r: 0.32,
+                torch: false,
+                light: Some((18.0, rgba(230, 226, 210, 0.25))),
+            }
+        }
+        PropKind::FungalCap => {
+            // a mushroom you could shelter under, if it were not humming
+            let mut g = Canvas::new(32, 40);
+            g.p(14.0, 20.0, hex("#b8a8c8"), 5, 18);
+            g.p(14.0, 20.0, hex("#d8c8e8"), 2, 18);
+            g.p(18.0, 20.0, hex("#8a7a9a"), 1, 18);
+            g.fill_ellipse(16.0, 16.0, 15.0, 9.0, hex("#4a2a6a"));
+            g.fill_ellipse(16.0, 14.0, 14.0, 8.0, hex("#6a3a9a"));
+            g.fill_ellipse(14.0, 11.0, 8.0, 4.0, hex("#9a5ac8"));
+            let mut rnd = Mulberry32::new(1229);
+            for _ in 0..12 {
+                let a = rnd.next() * TAU;
+                let r = rnd.next() * 12.0;
+                g.p(16.0 + a.cos() * r, 13.0 + a.sin() * r * 0.55, hex("#e0b0ff"), 2, 1);
+            }
+            // gills under the cap
+            for i in 0..9 {
+                let x = 3.0 + i as f32 * 3.2;
+                g.px1(x, 21.0, hex("#3a1a52"));
+            }
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 16.0, ay: 38.0 },
+                r: 0.42,
+                torch: false,
+                light: Some((46.0, rgba(190, 110, 255, 0.55))),
+            }
+        }
+        PropKind::Obelisk => {
+            // vaal work: a black monolith that has not stopped humming
+            let mut g = Canvas::new(18, 48);
+            for y in 4..46 {
+                let t = (y - 4) as f32 / 42.0;
+                let hw = 3.0 + t * 2.0;
+                g.p(9.0 - hw, y as f32, hex("#2a2038"), (hw * 2.0) as i32, 1);
+                g.p(9.0 - hw, y as f32, hex("#3d3050"), 1, 1);
+                g.p(9.0 + hw - 1.0, y as f32, hex("#180f24"), 1, 1);
+            }
+            g.p(6.0, 2.0, hex("#2a2038"), 6, 3);
+            let mut rnd = Mulberry32::new(1327);
+            for _ in 0..9 {
+                let y = 8.0 + rnd.next() * 32.0;
+                g.p(7.0, y, hex("#c86bff"), 4, 1);
+            }
+            g.outline(OUTLINE_COL);
+            PropDef {
+                art: Art { img: g, ax: 9.0, ay: 46.0 },
+                r: 0.35,
+                torch: false,
+                light: Some((40.0, rgba(180, 100, 255, 0.5))),
+            }
+        }
+        PropKind::Bridge => {
+            // planks and two rails, laid flat along the tile diamond
+            let mut g = Canvas::new(40, 24);
+            let plank = hex("#5f4a2e");
+            let plank_l = hex("#7a6040");
+            let plank_d = hex("#3d2f1c");
+            for i in 0..11 {
+                let t = i as f32 / 10.0;
+                let x = 2.0 + t * 34.0;
+                let y = 4.0 + t * 15.0;
+                g.p(x, y, if i % 2 == 0 { plank } else { plank_l }, 5, 4);
+                g.p(x, y + 3.0, plank_d, 5, 1);
+            }
+            g.pline(3.0, 3.0, 35.0, 19.0, hex("#4a3824"), 1);
+            g.pline(6.0, 9.0, 38.0, 25.0, hex("#4a3824"), 1);
+            PropDef {
+                art: Art { img: g, ax: 20.0, ay: 12.0 },
+                r: 0.0,
+                torch: false,
+                light: None,
             }
         }
     }
@@ -3181,6 +4004,365 @@ pub fn bake_icon(id: &str) -> Canvas {
     g
 }
 
+
+// ---------------------------------------------------------------------------
+// CRITTERS — the things that are not people
+//
+// The humanoid baker above draws exiles and the risen dead. Nothing in a desert
+// or a jungle has that shape, so this draws the other kind: a body slung along
+// the direction it is facing, legs coming off it in pairs, and whatever else it
+// carries — a tail with a sting in it, pincers, a hood, a shell, or nothing at
+// all because it is floating.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+pub struct CritterDef {
+    pub body: Rgba,
+    pub body_d: Rgba,
+    pub body_l: Rgba,
+    pub limb: Rgba,
+    pub eye: Rgba,
+    /// half-length along the facing, and half-width across it
+    pub len: f32,
+    pub wid: f32,
+    /// how far off the ground the body rides
+    pub hgt: f32,
+    /// pairs of legs, and how far they reach
+    pub legs: usize,
+    pub leg_len: f32,
+    /// segments of tail behind it; 0 for none
+    pub tail: usize,
+    pub stinger: Option<Rgba>,
+    pub pincers: bool,
+    /// a serpent's flared hood
+    pub hood: bool,
+    /// a beetle's split carapace
+    pub shell: bool,
+    /// hovers instead of walking, and bobs while it does
+    pub float: bool,
+    pub glow: Option<Rgba>,
+}
+
+impl Default for CritterDef {
+    fn default() -> Self {
+        CritterDef {
+            body: hex("#8a6a3a"),
+            body_d: hex("#5a4020"),
+            body_l: hex("#b89060"),
+            limb: hex("#6a4c28"),
+            eye: hex("#ffd24a"),
+            len: 7.0,
+            wid: 4.0,
+            hgt: 4.0,
+            legs: 3,
+            leg_len: 6.0,
+            tail: 0,
+            stinger: None,
+            pincers: false,
+            hood: false,
+            shell: false,
+            float: false,
+            glow: None,
+        }
+    }
+}
+
+pub fn critter_def(kind: ActorKind) -> CritterDef {
+    match kind {
+        ActorKind::Scorpion => CritterDef {
+            body: hex("#9a6a2a"),
+            body_d: hex("#5f3f14"),
+            body_l: hex("#c99a48"),
+            limb: hex("#7a5220"),
+            eye: hex("#2a1408"),
+            len: 6.5,
+            wid: 4.5,
+            hgt: 3.0,
+            legs: 4,
+            leg_len: 7.0,
+            tail: 5,
+            stinger: Some(hex("#e8c060")),
+            pincers: true,
+            ..Default::default()
+        },
+        ActorKind::Serpent => CritterDef {
+            body: hex("#5a7a3a"),
+            body_d: hex("#334a20"),
+            body_l: hex("#8aae5a"),
+            limb: hex("#334a20"),
+            eye: hex("#ffd24a"),
+            len: 9.0,
+            wid: 3.0,
+            hgt: 3.5,
+            legs: 0,
+            leg_len: 0.0,
+            tail: 6,
+            stinger: None,
+            hood: true,
+            ..Default::default()
+        },
+        ActorKind::Beetle => CritterDef {
+            body: hex("#3a4a5a"),
+            body_d: hex("#1f2a36"),
+            body_l: hex("#5e7488"),
+            limb: hex("#26313d"),
+            eye: hex("#e05a3a"),
+            len: 7.0,
+            wid: 6.0,
+            hgt: 3.5,
+            legs: 3,
+            leg_len: 6.0,
+            shell: true,
+            pincers: true,
+            ..Default::default()
+        },
+        ActorKind::FrostWisp => CritterDef {
+            body: hex("#8fc8e8"),
+            body_d: hex("#4a86ac"),
+            body_l: hex("#e0f4ff"),
+            limb: hex("#6aa8cc"),
+            eye: hex("#ffffff"),
+            len: 5.0,
+            wid: 5.0,
+            hgt: 12.0,
+            legs: 0,
+            leg_len: 0.0,
+            tail: 4,
+            float: true,
+            glow: Some(hex("#bfe6ff")),
+            ..Default::default()
+        },
+        ActorKind::MagmaHound => CritterDef {
+            body: hex("#3a2226"),
+            body_d: hex("#1c1214"),
+            body_l: hex("#6a3830"),
+            limb: hex("#241a1c"),
+            eye: hex("#ffb04a"),
+            len: 8.0,
+            wid: 4.5,
+            hgt: 5.5,
+            legs: 2,
+            leg_len: 7.5,
+            tail: 3,
+            glow: Some(hex("#e0561f")),
+            ..Default::default()
+        },
+        _ => CritterDef::default(),
+    }
+}
+
+/// One frame of a critter, facing `(fx, fy)` in screen space.
+fn draw_critter_frame(
+    g: &mut Canvas,
+    ax: f32,
+    ay: f32,
+    fx: f32,
+    fy: f32,
+    d: &CritterDef,
+    anim: AnimId,
+    t: f32,
+    f: usize,
+) {
+    let (px, py) = (-fy, fx); // across the body
+    let ph = t * TAU;
+    // what the animation does to the whole animal
+    let (lunge, rear, bob, legswing) = match anim {
+        AnimId::Run => (0.0, 0.0, (ph * 2.0).sin().abs() * 1.2, ph),
+        AnimId::Attack => {
+            let l = [-1.5, -2.5, 4.0, 3.0, 0.5][f.min(4)];
+            (l, [0.0, 0.6, -0.4, 0.0, 0.0][f.min(4)], 0.0, 0.0)
+        }
+        AnimId::Cast => (0.0, [0.4, 0.9, 1.4, 1.0, 0.3][f.min(4)], 0.0, 0.0),
+        _ => (0.0, 0.0, ph.sin() * 0.6, 0.0),
+    };
+    let float_bob = if d.float { (ph).sin() * 2.2 } else { 0.0 };
+    let cx = ax + fx * lunge;
+    let cy = ay - d.hgt - bob - float_bob - rear * 2.0 + fy * lunge * 0.5;
+
+    // --- tail, behind and rising ---
+    if d.tail > 0 {
+        let curl = match anim {
+            AnimId::Attack => [0.5, 0.9, 1.6, 1.2, 0.6][f.min(4)],
+            AnimId::Cast => 1.0 + rear * 0.4,
+            _ => 0.55 + (ph).sin() * 0.12,
+        };
+        let mut tx = cx - fx * d.len * 0.8;
+        let mut ty = cy - fy * d.len * 0.4;
+        for i in 0..d.tail {
+            let k = (i + 1) as f32 / d.tail as f32;
+            tx -= fx * 2.1;
+            ty -= fy * 1.05;
+            let rise = if d.float {
+                k * 4.0 + (ph + k * 3.0).sin() * 1.5
+            } else {
+                k * k * 11.0 * curl
+            };
+            let r = (d.wid * 0.75) * (1.0 - k * 0.65) + 0.6;
+            g.fill_ellipse(tx, ty - rise, r, r * 0.85, d.body);
+            g.fill_ellipse(tx - 0.5, ty - rise - 0.5, r * 0.6, r * 0.5, d.body_l);
+            if i == d.tail - 1 {
+                if let Some(st) = d.stinger {
+                    // the barb, hooked over the back
+                    g.fill_ellipse(tx, ty - rise - 2.0, 1.6, 2.2, st);
+                    g.px1(tx, ty - rise - 4.0, hex("#ffffff"));
+                }
+            }
+        }
+    }
+
+    // --- legs ---
+    if d.legs > 0 {
+        for i in 0..d.legs {
+            let along = (i as f32 / (d.legs.max(1) - 1).max(1) as f32 - 0.5) * d.len * 1.5;
+            for side in [-1.0f32, 1.0] {
+                let sw = (legswing + i as f32 * 0.9 + if side > 0.0 { PI } else { 0.0 }).sin();
+                let hipx = cx + fx * along + px * side * d.wid * 0.7;
+                let hipy = cy + fy * along * 0.5 + py * side * d.wid * 0.7;
+                let kneex = hipx + px * side * d.leg_len * 0.55 + fx * sw * 1.6;
+                let kneey = hipy + py * side * d.leg_len * 0.55 - 2.0;
+                let footx = kneex + px * side * d.leg_len * 0.45 + fx * sw * 2.0;
+                let footy = ay + d.hgt * 0.15 + py * side * d.leg_len * 0.25;
+                g.pline(hipx, hipy, kneex, kneey, d.limb, 1);
+                g.pline(kneex, kneey, footx, footy, d.limb, 1);
+            }
+        }
+    }
+
+    // --- the hood of a serpent, flared behind the head ---
+    if d.hood {
+        let hx = cx + fx * d.len * 0.55;
+        let hy = cy + fy * d.len * 0.28;
+        let flare = 1.0 + rear * 0.5;
+        g.fill_ellipse(hx, hy, d.wid * 2.1 * flare, d.wid * 1.35 * flare, d.body_d);
+        g.fill_ellipse(hx, hy, d.wid * 1.6 * flare, d.wid * 1.0 * flare, d.body);
+        g.fill_ellipse(hx - fx, hy - fy - 1.0, d.wid * 0.7, d.wid * 0.45, d.body_l);
+    }
+
+    // --- the body, drawn as a spine of shrinking discs ---
+    let segs = 5;
+    for i in 0..=segs {
+        let k = i as f32 / segs as f32;
+        let along = (k - 0.35) * d.len * 2.0;
+        let bx = cx + fx * along;
+        let by = cy + fy * along * 0.5;
+        let taper = 1.0 - (k - 0.4).abs() * 0.9;
+        let r = d.wid * taper.max(0.35);
+        g.fill_ellipse(bx, by, r, r * 0.78, d.body_d);
+        g.fill_ellipse(bx, by - 0.6, r * 0.85, r * 0.6, d.body);
+        g.fill_ellipse(bx - 0.6, by - 1.2, r * 0.5, r * 0.32, d.body_l);
+    }
+    if d.shell {
+        // the seam down a beetle's back, and the sheen either side of it
+        let sx = cx + fx * 1.0;
+        let sy = cy + fy * 0.5 - 1.6;
+        g.fill_ellipse(sx, sy, d.wid * 0.95, d.wid * 0.7, d.body_l);
+        g.pline(
+            sx - fx * d.len * 0.7,
+            sy - fy * d.len * 0.35,
+            sx + fx * d.len * 0.7,
+            sy + fy * d.len * 0.35,
+            d.body_d,
+            1,
+        );
+    }
+
+    // --- the head ---
+    let hx = cx + fx * d.len * 1.0;
+    let hy = cy + fy * d.len * 0.5;
+    g.fill_ellipse(hx, hy, d.wid * 0.78, d.wid * 0.62, d.body);
+    g.fill_ellipse(hx - 0.4, hy - 0.7, d.wid * 0.45, d.wid * 0.32, d.body_l);
+    for side in [-1.0f32, 1.0] {
+        g.px1(
+            hx + fx * 0.8 + px * side * d.wid * 0.35,
+            hy + fy * 0.4 + py * side * d.wid * 0.35 - 0.5,
+            d.eye,
+        );
+    }
+
+    // --- pincers, out in front ---
+    if d.pincers {
+        let snap = match anim {
+            AnimId::Attack => [0.3, 0.1, 1.0, 0.7, 0.3][f.min(4)],
+            _ => 0.35 + (ph).sin() * 0.12,
+        };
+        for side in [-1.0f32, 1.0] {
+            let ex = cx + fx * d.len * 1.1 + px * side * d.wid * 0.9;
+            let ey = cy + fy * d.len * 0.55 + py * side * d.wid * 0.9;
+            let tipx = ex + fx * 4.5 + px * side * 2.0 * (1.0 - snap);
+            let tipy = ey + fy * 2.2 + py * side * 2.0 * (1.0 - snap);
+            g.pline(cx + fx * 2.0, cy + fy * 1.0, ex, ey, d.limb, 2);
+            g.fill_ellipse(tipx, tipy, 2.2, 1.6, d.body);
+            g.fill_ellipse(tipx, tipy, 1.3, 0.9, d.body_l);
+            g.pline(tipx, tipy - 1.0, tipx + fx * 2.2, tipy + fy * 1.1 - 1.2, d.body_d, 1);
+            g.pline(tipx, tipy + 1.0, tipx + fx * 2.2, tipy + fy * 1.1 + 0.8, d.body_d, 1);
+        }
+    }
+
+    // --- whatever is burning inside it ---
+    if let Some(glow) = d.glow {
+        let n = if d.float { 5 } else { 4 };
+        for i in 0..n {
+            let k = i as f32 / n as f32;
+            let a = ph + k * TAU;
+            let gx = cx + a.cos() * d.wid * 0.9;
+            let gy = cy + a.sin() * d.wid * 0.5 - 1.0;
+            g.px1(gx, gy, glow);
+        }
+        if d.float {
+            g.fill_ellipse(cx, cy, d.wid * 0.5, d.wid * 0.4, glow);
+        }
+    }
+}
+
+pub fn bake_critter(kind: ActorKind) -> Sheet {
+    let d = critter_def(kind);
+    let (fw, fh, axr, ayr) = (46, 42, 23.0f32, 34.0f32);
+    let max_frames = MONSTER_ANIMS.iter().map(|a| a.1).max().unwrap();
+    let mut img = Canvas::new(fw * max_frames as i32, fh * MONSTER_ANIMS.len() as i32 * 8);
+    let mut metas = Vec::new();
+    let mut row_base = 0usize;
+    for (name, frames, fps, looping) in MONSTER_ANIMS.iter().copied() {
+        metas.push((
+            name,
+            Anim {
+                row: row_base,
+                frames,
+                fps,
+                looping,
+            },
+        ));
+        for dir in 0..8 {
+            let (fx, fy) = dir_vec(dir);
+            for f in 0..frames {
+                let mut fc = Canvas::new(fw, fh);
+                draw_critter_frame(
+                    &mut fc,
+                    axr,
+                    ayr,
+                    fx,
+                    fy,
+                    &d,
+                    name,
+                    f as f32 / frames as f32,
+                    f,
+                );
+                fc.outline(OUTLINE_COL);
+                img.blit(&fc, f as i32 * fw, (row_base + dir) as i32 * fh);
+            }
+        }
+        row_base += 8;
+    }
+    Sheet {
+        img,
+        fw,
+        fh,
+        ax: axr,
+        ay: ayr,
+        dirs: 8,
+        anims: metas,
+    }
+}
+
 // ============================================================================
 // the whole baked set
 // ============================================================================
@@ -3191,12 +4373,21 @@ pub struct Sheets {
     pub archer: Sheet,
     pub cultist: Sheet,
     pub bloater: Sheet,
+    pub scorpion: Sheet,
+    pub serpent: Sheet,
+    pub beetle: Sheet,
+    pub frostwisp: Sheet,
+    pub magmahound: Sheet,
+    pub stalker: Sheet,
     pub fx: HashMap<FxKindKey, Sheet>,
     pub proj: HashMap<ProjKindKey, Sheet>,
     pub decals_crack: Vec<Art>,
     pub decals_scorch: Art,
     pub decals_blood: Vec<Art>,
-    pub tiles: Vec<Canvas>,
+    /// ground, liquid and wall art, one set per biome
+    pub tiles: Vec<Vec<Canvas>>,
+    pub liquids: Vec<Vec<Canvas>>,
+    pub walls: Vec<Art>,
     pub props: Vec<PropDef>,
     pub icons: Vec<(&'static str, Canvas)>,
     pub gems: Vec<Sheet>,
@@ -3263,12 +4454,23 @@ impl Sheets {
             archer: bake_actor(&actor_def(ActorKind::Archer)),
             cultist: bake_actor(&actor_def(ActorKind::Cultist)),
             bloater: bake_bloater(),
+            scorpion: bake_critter(ActorKind::Scorpion),
+            serpent: bake_critter(ActorKind::Serpent),
+            beetle: bake_critter(ActorKind::Beetle),
+            frostwisp: bake_critter(ActorKind::FrostWisp),
+            magmahound: bake_critter(ActorKind::MagmaHound),
+            stalker: bake_actor(&actor_def(ActorKind::Stalker)),
             fx,
             proj,
             decals_crack: bake_crack_decal(),
             decals_scorch: bake_scorch_decal(),
             decals_blood: bake_blood_decal(),
-            tiles: bake_tiles(),
+            tiles: BIOMES.iter().map(|b| bake_biome_tiles(biome(*b))).collect(),
+            liquids: BIOMES
+                .iter()
+                .map(|b| bake_liquid_tiles(biome(*b).liquid))
+                .collect(),
+            walls: BIOMES.iter().map(|b| bake_wall_block(biome(*b))).collect(),
             props: PROP_KINDS.iter().map(|k| bake_prop(*k)).collect(),
             icons: icon_ids.iter().map(|id| (*id, bake_icon(id))).collect(),
             gems: gem_colors.iter().map(|c| bake_gem_sprite(*c)).collect(),
@@ -3321,6 +4523,22 @@ impl Sheets {
         &self.props[PROP_KINDS.iter().position(|k| *k == kind).unwrap()]
     }
 
+    fn biome_index(b: crate::atlas::Biome) -> usize {
+        BIOMES.iter().position(|k| *k == b).unwrap()
+    }
+
+    pub fn ground(&self, b: crate::atlas::Biome) -> &Vec<Canvas> {
+        &self.tiles[Self::biome_index(b)]
+    }
+
+    pub fn liquid(&self, b: crate::atlas::Biome) -> &Vec<Canvas> {
+        &self.liquids[Self::biome_index(b)]
+    }
+
+    pub fn wall(&self, b: crate::atlas::Biome) -> &Art {
+        &self.walls[Self::biome_index(b)]
+    }
+
     pub fn fx(&self, kind: FxKind) -> &Sheet {
         &self.fx[&fx_key(kind)]
     }
@@ -3340,6 +4558,12 @@ impl Sheets {
             ActorKind::Archer => &self.archer,
             ActorKind::Cultist => &self.cultist,
             ActorKind::Bloater => &self.bloater,
+            ActorKind::Scorpion => &self.scorpion,
+            ActorKind::Serpent => &self.serpent,
+            ActorKind::Beetle => &self.beetle,
+            ActorKind::FrostWisp => &self.frostwisp,
+            ActorKind::MagmaHound => &self.magmahound,
+            ActorKind::Stalker => &self.stalker,
         }
     }
 }

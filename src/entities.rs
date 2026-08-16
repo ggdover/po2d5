@@ -391,6 +391,102 @@ pub fn mdef(kind: MonsterKind) -> MDef {
             caster: true,
             exploder: false,
         },
+        MonsterKind::Scorpion => MDef {
+            sheet: ActorKind::Scorpion,
+            hp: 26.0,
+            dmg: 10.0,
+            spd: 2.6,
+            aggro: 10.0,
+            atk_range: 1.15,
+            atk_cd: 1.2,
+            xp: 10.0,
+            size: 0.42,
+            ranged: None,
+            kite: 0.0,
+            pspd: 0.0,
+            caster: false,
+            exploder: false,
+        },
+        MonsterKind::Serpent => MDef {
+            sheet: ActorKind::Serpent,
+            hp: 22.0,
+            dmg: 9.0,
+            spd: 2.0,
+            aggro: 11.0,
+            atk_range: 6.0,
+            atk_cd: 1.8,
+            xp: 10.0,
+            size: 0.38,
+            ranged: Some(ProjKind::Venom),
+            kite: 3.6,
+            pspd: 7.5,
+            caster: false,
+            exploder: false,
+        },
+        MonsterKind::Beetle => MDef {
+            sheet: ActorKind::Beetle,
+            hp: 58.0,
+            dmg: 13.0,
+            spd: 1.25,
+            aggro: 9.0,
+            atk_range: 1.2,
+            atk_cd: 1.7,
+            xp: 15.0,
+            size: 0.46,
+            ranged: None,
+            kite: 0.0,
+            pspd: 0.0,
+            caster: false,
+            exploder: false,
+        },
+        MonsterKind::FrostWisp => MDef {
+            sheet: ActorKind::FrostWisp,
+            hp: 20.0,
+            dmg: 10.0,
+            spd: 2.2,
+            aggro: 12.0,
+            atk_range: 7.0,
+            atk_cd: 2.1,
+            xp: 12.0,
+            size: 0.38,
+            ranged: Some(ProjKind::Frostbolt),
+            kite: 3.8,
+            pspd: 6.0,
+            caster: true,
+            exploder: false,
+        },
+        MonsterKind::MagmaHound => MDef {
+            sheet: ActorKind::MagmaHound,
+            hp: 34.0,
+            dmg: 14.0,
+            spd: 3.1,
+            aggro: 13.0,
+            atk_range: 1.2,
+            atk_cd: 1.3,
+            xp: 13.0,
+            size: 0.42,
+            ranged: None,
+            kite: 0.0,
+            pspd: 0.0,
+            caster: false,
+            exploder: false,
+        },
+        MonsterKind::Stalker => MDef {
+            sheet: ActorKind::Stalker,
+            hp: 30.0,
+            dmg: 12.0,
+            spd: 3.0,
+            aggro: 12.0,
+            atk_range: 1.2,
+            atk_cd: 1.0,
+            xp: 11.0,
+            size: 0.4,
+            ranged: None,
+            kite: 0.0,
+            pspd: 0.0,
+            caster: false,
+            exploder: false,
+        },
         MonsterKind::Bloater => MDef {
             sheet: ActorKind::Bloater,
             hp: 16.0,
@@ -535,6 +631,54 @@ pub fn spawn_pack(game: &mut Game, cx: f32, cy: f32, deep: bool) {
             }
             for _ in 0..3 {
                 list.push(MonsterKind::Zombie);
+            }
+        }
+        "scorpions" => {
+            let n = game.rng.randi(3, 5);
+            for _ in 0..n {
+                list.push(MonsterKind::Scorpion);
+            }
+            if game.rng.chance(0.5) {
+                list.push(MonsterKind::Beetle);
+            }
+        }
+        "serpents" => {
+            let n = game.rng.randi(2, 3);
+            for _ in 0..n {
+                list.push(MonsterKind::Serpent);
+            }
+            for _ in 0..2 {
+                list.push(MonsterKind::Scorpion);
+            }
+        }
+        "beetles" => {
+            let n = game.rng.randi(2, 4);
+            for _ in 0..n {
+                list.push(MonsterKind::Beetle);
+            }
+        }
+        "frostwisps" => {
+            let n = game.rng.randi(2, 3);
+            for _ in 0..n {
+                list.push(MonsterKind::FrostWisp);
+            }
+            for _ in 0..2 {
+                list.push(MonsterKind::Skeleton);
+            }
+        }
+        "magmahounds" => {
+            let n = game.rng.randi(3, 5);
+            for _ in 0..n {
+                list.push(MonsterKind::MagmaHound);
+            }
+        }
+        "stalkers" => {
+            let n = game.rng.randi(3, 5);
+            for _ in 0..n {
+                list.push(MonsterKind::Stalker);
+            }
+            if game.rng.chance(0.5) {
+                list.push(MonsterKind::Serpent);
             }
         }
         _ => {

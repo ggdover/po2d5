@@ -290,6 +290,12 @@ pub enum MonsterKind {
     Archer,
     Cultist,
     Bloater,
+    Scorpion,
+    Serpent,
+    Beetle,
+    FrostWisp,
+    MagmaHound,
+    Stalker,
 }
 
 pub struct MDef {

@@ -16,6 +16,7 @@ use crate::entities::xp_for;
 use crate::game::Input;
 use crate::gearmenu::{self, GearMenu};
 use crate::inventory;
+use crate::minimap::{self, MapView};
 use crate::skills::*;
 use crate::sprites::Sheets;
 use crate::state::{Game, GameState};
@@ -27,20 +28,22 @@ use crate::util::*;
 pub struct Ui {
     pub gear: GearMenu,
     pub tree: TreeView,
+    pub map: MapView,
     pub inv_open: bool,
     pub stats_open: bool,
     pub esc_open: bool,
     pub esc_hover: i32,
     /// `--ui NAME` only opens its panel once
     pub opened_once: bool,
-    /// where the drag on the passive tree started
+    /// where the drag on the passive tree started, and how far it has gone
     drag: Option<(f32, f32, f32, f32)>,
+    dragged: f32,
 }
 
 impl Ui {
     /// true while something is up that should stop the world
     pub fn modal(&self) -> bool {
-        self.gear.open || self.inv_open || self.tree.open || self.esc_open
+        self.gear.open || self.inv_open || self.tree.open || self.esc_open || self.map.open
     }
 
     pub fn close_all(&mut self) {
@@ -48,6 +51,7 @@ impl Ui {
         self.inv_open = false;
         self.tree.open = false;
         self.esc_open = false;
+        self.map.open = false;
     }
 }
 
@@ -88,6 +92,14 @@ pub fn keys(ui: &mut Ui, game: &mut Game, input: &mut Input) {
         ui.inv_open = !was;
         input.clear_held();
     }
+    if input.m && minimap::available(game) {
+        let was = ui.map.open;
+        ui.close_all();
+        if !was {
+            ui.map.open_on(&game.world, game.player.x, game.player.y);
+        }
+        input.clear_held();
+    }
     if input.t && playable {
         let was = ui.tree.open;
         ui.close_all();
@@ -99,41 +111,43 @@ pub fn keys(ui: &mut Ui, game: &mut Game, input: &mut Input) {
     }
 }
 
-/// Panning the tree with the movement keys, and dragging it with the mouse.
-pub fn update(ui: &mut Ui, input: &Input, dt: f32) {
+/// Dragging the passive tree and the area map, both with the left button held.
+///
+/// The tree has to tell a drag from a click, because the same button allocates
+/// a node. It does that by waiting for the release: if the cursor never moved
+/// far, the press was a click on whatever is under it.
+pub fn update(ui: &mut Ui, game: &mut Game, input: &Input, _dt: f32) {
+    if ui.map.open {
+        ui.map
+            .update(input.mb[0], input.mx, input.my, &game.world);
+        return;
+    }
     if !ui.tree.open {
         ui.drag = None;
         return;
     }
-    let sp = 260.0 * dt / ui.tree.zoom;
-    let mut dx = 0.0;
-    let mut dy = 0.0;
-    if input.up {
-        dy -= sp;
-    }
-    if input.down {
-        dy += sp;
-    }
-    if input.left {
-        dx -= sp;
-    }
-    if input.right {
-        dx += sp;
-    }
-    if dx != 0.0 || dy != 0.0 {
-        ui.tree.pan(dx, dy);
-    }
-    // holding the right button drags the tree under the cursor
-    if input.mb[2] {
-        match ui.drag {
-            None => ui.drag = Some((input.mx, input.my, ui.tree.cam.0, ui.tree.cam.1)),
-            Some((sx, sy, cx, cy)) => {
+    match (input.mb[0], ui.drag) {
+        (true, None) => {
+            ui.drag = Some((input.mx, input.my, ui.tree.cam.0, ui.tree.cam.1));
+            ui.dragged = 0.0;
+        }
+        (true, Some((sx, sy, cx, cy))) => {
+            let moved = dist(input.mx, input.my, sx, sy);
+            ui.dragged = ui.dragged.max(moved);
+            if ui.dragged > 3.0 {
                 ui.tree.cam.0 = clamp(cx - (input.mx - sx) / ui.tree.zoom, -520.0, 520.0);
                 ui.tree.cam.1 = clamp(cy - (input.my - sy) / ui.tree.zoom, -520.0, 520.0);
             }
         }
-    } else {
-        ui.drag = None;
+        (false, Some((sx, sy, _, _))) => {
+            // let go without having dragged: that was a click
+            if ui.dragged <= 3.0 {
+                tree_ui::click(&mut ui.tree, game, sx, sy);
+            }
+            ui.drag = None;
+            ui.dragged = 0.0;
+        }
+        (false, None) => {}
     }
 }
 
@@ -157,10 +171,10 @@ pub fn click(
         sheets.ensure_player_sheet(&game.player.eq);
         return true;
     }
-    if ui.tree.open {
-        if !right {
-            tree_ui::click(&mut ui.tree, game, mx, my);
-        }
+    if ui.tree.open || ui.map.open {
+        // both drag with the left button held, so they are driven from
+        // `update` on release rather than from a press — and main.rs never
+        // routes a click here at all, which is what keeps the button alive
         return true;
     }
     if ui.gear.open {
@@ -187,6 +201,8 @@ pub fn draw(c: &mut Canvas, ui: &mut Ui, game: &Game, sheets: &Sheets, input: &I
         inventory::draw(c, game, sheets, mx, my);
     } else if ui.tree.open {
         tree_ui::draw(c, &mut ui.tree, game, mx, my);
+    } else if ui.map.open {
+        minimap::draw_full(c, &ui.map, game);
     }
     if ui.esc_open {
         draw_esc(c, ui, game, mx, my);

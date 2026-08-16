@@ -24,6 +24,7 @@ mod game;
 mod gearmenu;
 mod inventory;
 mod items;
+mod minimap;
 mod passives;
 mod sfx;
 mod skills;
@@ -85,6 +86,8 @@ struct Flags {
     /// open a panel straight away, for screenshots: inventory, library, tree,
     /// stats or menu
     ui: Option<String>,
+    /// force every atlas node to one biome, so a screenshot can be aimed at it
+    biome: Option<String>,
 }
 
 fn parse_flags() -> Flags {
@@ -123,6 +126,7 @@ fn parse_flags() -> Flags {
             "icon-mode" => f.icon_mode = next_value(&mut i),
             "fullscreen" => f.fullscreen = true,
             "ui" => f.ui = next_value(&mut i),
+            "biome" => f.biome = next_value(&mut i),
             _ => {}
         }
         i += 1;
@@ -342,6 +346,20 @@ fn setup(
         info!("sprite pack '{pack}': {n} sprites loaded");
     }
     let mut g = game::new_game(&sheets, flags.demo);
+    if let Some(name) = &flags.biome {
+        match atlas::BIOMES
+            .iter()
+            .find(|b| atlas::biome(**b).short.eq_ignore_ascii_case(name))
+        {
+            Some(b) => {
+                for n in g.atlas.nodes.iter_mut() {
+                    n.biome = *b;
+                    n.name = format!("THE {}", atlas::biome(*b).name);
+                }
+            }
+            None => eprintln!("--biome: unknown biome '{name}'"),
+        }
+    }
     if let Some(spec) = &flags.loadout {
         match sprite_assets::parse_loadout(spec) {
             Some(eq) => {
@@ -469,6 +487,7 @@ fn gather_input(
     i.esc = keys.just_pressed(KeyCode::Escape);
     i.enter = keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter);
     i.m = keys.just_pressed(KeyCode::KeyM);
+    i.n = keys.just_pressed(KeyCode::KeyN);
 
     let mb = [MouseButton::Left, MouseButton::Middle, MouseButton::Right];
     for (n, b) in mb.into_iter().enumerate() {
@@ -549,6 +568,7 @@ fn step_game(
                     ui.tree.recentre(&g.player.allocated);
                 }
                 "stats" => ui.stats_open = true,
+                "map" => ui.map.open_on(&g.world, g.player.x, g.player.y),
                 "menu" | "esc" => ui.esc_open = true,
                 _ => {}
             }
@@ -557,12 +577,12 @@ fn step_game(
 
     // --- window-level input the JS handled in its keydown/mousedown hooks ---
     ui::keys(ui, g, i);
-    ui::update(ui, i, dt);
+    ui::update(ui, g, i, dt);
     if !ui.modal() {
         if i.enter && g.state == GameState::Dead {
             game::resurrect(g);
         }
-        if i.m {
+        if i.n {
             g.muted = !g.muted;
             volume.volume = Volume::Linear(if g.muted { 0.0 } else { crate::sfx::MASTER });
             g.msg(
@@ -571,8 +591,11 @@ fn step_game(
             );
         }
     }
+    // The tree and the area map drive themselves from the held button in
+    // `ui::update`, so the click dispatch must not spend it out from under them.
+    let mouse_owned = ui.tree.open || ui.map.open;
     for (b, right) in [(0usize, false), (2usize, true)] {
-        if !i.click[b] {
+        if mouse_owned || !i.click[b] {
             continue;
         }
         let (mx, my) = (i.mx, i.my);

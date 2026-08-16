@@ -79,9 +79,10 @@ pub enum ProjKind {
     Cultbolt,
     Spark,
     BallLightning,
+    Venom,
 }
 
-pub const PROJ_KINDS: [ProjKind; 8] = [
+pub const PROJ_KINDS: [ProjKind; 9] = [
     ProjKind::Fireball,
     ProjKind::Frostbolt,
     ProjKind::Knife,
@@ -90,6 +91,7 @@ pub const PROJ_KINDS: [ProjKind; 8] = [
     ProjKind::Cultbolt,
     ProjKind::Spark,
     ProjKind::BallLightning,
+    ProjKind::Venom,
 ];
 
 /// The pixel-art parameters `drawWeaponShape` reads.

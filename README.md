@@ -5,9 +5,11 @@ in sharp Hyper Light Drifter–style pixel art. Everything — characters,
 animations, effects, tiles, props, UI, and every sound — is generated
 procedurally at load time. No art assets, no audio files.
 
-An atlas of twenty-six maps across eight biomes, thirty-two active skill gems,
-seventeen aura gems, a ninety-node passive tree, and a character sheet that will
-tell you exactly what all of it added up to.
+An atlas of twenty-six maps across thirteen biomes — deserts under a white sun,
+snowfields, lava caldera, rainforest, a glowing shore at night — each carved
+into rooms and corridors you have to find your way through. Thirty-two active
+skill gems, seventeen aura gems, a ninety-node passive tree, and a character
+sheet that will tell you exactly what all of it added up to.
 
 Written in Rust on the [Bevy](https://bevyengine.org) engine. The original
 vanilla-JS/canvas build is kept in `js/` + `index.html` as the reference the
@@ -23,7 +25,7 @@ cargo run --release
 
 | Input               | Action                                          |
 |---------------------|-------------------------------------------------|
-| `W A S D`           | Move (and pan the passive tree)                 |
+| `W A S D`           | Move                                            |
 | Mouse               | Aim                                             |
 | `LMB`               | Attack with the equipped weapon                 |
 | `RMB Q E F C 1 2 3` | Skill gem slots                                 |
@@ -33,8 +35,9 @@ cargo run --release
 | `G`                 | The library — every item, skill gem and aura gem |
 | `T`                 | Passive skill tree                              |
 | `P`                 | Character sheet (a strip down the right edge)   |
+| `M`                 | The area map, full screen and draggable         |
 | `Esc`               | Menu, or close whatever panel is open           |
-| `M`                 | Mute                                            |
+| `N`                 | Mute                                            |
 | `Enter`             | Return to the atlas after death                 |
 
 ## The atlas
@@ -58,20 +61,62 @@ the level and everything in your pack.
 
 ### Biomes
 
-Eight of them, and they are not reskins: the biome decides how big the ground
-is, what the light falling on it looks like, how thick the trees and clutter
-are, and which packs live there.
+Thirteen of them, and they are not palette swaps. A biome decides the ground you
+walk on and what it is made of, the colour and strength of the light falling on
+it, whether that light is a dim smear or a hard noon glare, what is standing in
+the way, what is swimming in it, what is trying to eat you, and the shape the
+map is carved into.
 
-| Biome | What it is |
-|-------|------------|
-| Ashen Moor | Open ground under a dead sky. Graves and broken pillars. |
-| Sunken Crypt | Small, dark and crowded with the dead. |
-| Rotting Grove | Trees that died standing. Thick cover, and things behind it. |
-| Cinder Wastes | The biggest maps, burnt flat, nowhere to hide. |
-| Hollow Cavern | A warren of stone — narrow and a bad place to be surrounded. |
-| Vaal Ruins | Cultists among pillars older than the empire. |
-| Drowned Marsh | Waterlogged, mossy, watched from the reeds. |
-| Ashfall Peak | High, cold, open to the ash. |
+| Biome | Ground | What lives there | What it is |
+|-------|--------|------------------|------------|
+| Ashen Moor | dark rock | the risen dead | Open ground under a dead sky. Graves and broken pillars. |
+| Sunken Crypt | dark rock | skeletons, cultists | A maze of small chambers. Torchlight only goes so far. |
+| Rotting Grove | leaf litter | zombies, bloaters, beetles | Trees that died standing. Thick cover, and things behind it. |
+| **Scorched Desert** | rippled sand | scorpions, serpents, beetles | White sun, no shade. Saguaro, barrel cactus, dead scrub, and springs worth finding. |
+| **Frozen Waste** | snow over black ice | frost wisps, skeletons | Snow falling, frosted conifers, ice spikes lit from inside. |
+| **Volcanic Caldera** | fractured basalt | magma hounds | Black glass, rivers of fire and narrow bridges over them. |
+| **Verdant Jungle** | wet undergrowth | stalkers, serpents | Broadleaf canopy, ferns and reeds, rivers cut across it with bridges. |
+| **Luminous Shore** | pale sand | stalkers, serpents, wisps | Beach at night: glowing shallows, bioluminescent caps and flowers, fireflies over all of it. |
+| Vaal Ruins | dark rock | cultists | Pillars and humming obelisks older than the empire. |
+| Drowned Marsh | wet undergrowth | zombies, bloaters | Waterlogged and slow, watched from the reeds. |
+| Ashfall Peak | drifted ash | archers, wisps | High, cold, open to the ash. |
+| **Salt Flats** | cracked white salt | serpents, skeletons | A dry white pan. Every footprint shows, including theirs. |
+| **Fungal Depths** | spore-dark stone | beetles, stalkers | A warren under the roots, lit by what grows on the walls. |
+
+Bright biomes really are bright: the desert, the snow and the salt flats run a
+near-white ambient light, barely any vignette, and turn the exile's own torch
+down to almost nothing, so they read as daylight rather than a recoloured cave.
+The HUD fades the top and bottom of the frame to dark behind itself so it stays
+readable over them.
+
+### Map layouts
+
+No map is one open field. Every level is carved out of solid rock as rooms
+joined by corridors, with the entrance at one end and the way out at the other,
+so clearing a map means finding a path through it. What changes per biome is the
+shape:
+
+- **Open** (moor, desert, salt) — a handful of enormous basins and roads you
+  could drive a cart down
+- **Rooms** (frost, ruins) — proper rooms and deliberate corridors
+- **Maze** (crypt, peak, fungal) — many small chambers, narrow winding ways,
+  plenty of dead ends
+- **Caves** (grove, volcano, jungle, shore, marsh) — rooms eaten into irregular
+  caverns
+
+On top of that skeleton go the liquids. Oases, lava lakes, swamp and glowing
+shallows are all *solid* — you cannot walk into them — and biomes that carry a
+river get one cut clean across the map with three plank bridges over it. The
+generator floods from the entrance afterwards and guarantees the exit is
+reachable, driving a bridged road through if a river ever cut the map in two.
+
+## The area map
+
+Maps are mazes now, so there is a plan of one in the top-right corner showing
+everything the exile has walked past, where the way out is once it has opened,
+and anything nearby that has noticed you. `M` throws that plan up full screen,
+where it can be dragged around by holding the left mouse button. Nothing is
+drawn that has not been seen.
 
 ## Inventory
 
@@ -107,8 +152,9 @@ off the middle. Around ninety nodes in all.
 
 A node can be taken if it touches one you already own; the ones you could take
 right now pulse gold. Points are never refunded, so the tree is the shape of a
-build rather than a menu. Pan with `WASD` or by dragging with the right mouse
-button, and the button in the corner switches between the two zoom levels.
+build rather than a menu. Drag it about by holding the left mouse button — a
+press that does not move is a click, so the same button pans and allocates —
+and the button in the corner switches between the two zoom levels.
 
 Everything on the tree feeds the same stat block the character sheet prints and
 the damage code reads, so `+35% SLAM DAMAGE` really does make Earthshatter hit
@@ -250,9 +296,18 @@ as coloured motes and sit next to your gear on the HUD.
 ## The bestiary
 
 Zombies, skeleton warriors, skeleton archers, cultist casters and gas bloaters
-(they explode — keep your distance). Packs roam the moor and new ones crawl
-out of the dark over time. Rare monsters have names, auras, far more life —
-and guaranteed gem drops.
+(they explode — keep your distance) hold the gloomy biomes. The bright ones have
+their own:
+
+- **Scorpions** — fast, pincered, and they lead with the tail
+- **Sand serpents** — hooded, and they spit venom from across the room
+- **Carrion beetles** — armoured, slow, and they take a great deal of killing
+- **Frost wisps** — hovering, trailing, and they throw ice
+- **Magma hounds** — four-legged, very fast, and burning inside
+- **Jungle stalkers** — the only thing on the list still shaped like a person
+
+Packs roam every map and new ones crawl out of the dark over time. Rare monsters
+have names, auras, far more life — and guaranteed gem drops.
 
 ## Debug flags
 
@@ -267,7 +322,10 @@ The JS build's `?query` flags, as command line arguments:
 - `--shot out.png` — save a screenshot and quit (headless QA)
 - `--fullscreen` — fill the monitor instead of the 960x540 window
 - `--ui <panel>` — open a panel on the first frame, for headless screenshots:
-  `inventory`, `library`, `skills`, `auras`, `tree`, `stats` or `menu`
+  `inventory`, `library`, `skills`, `auras`, `tree`, `stats`, `map` or `menu`
+- `--biome <short>` — force every atlas node to one biome, so a screenshot can
+  be aimed at it: `moor crypt grove desert frost magma jungle lumen ruins marsh
+  peak salt fungal`
 
 ## How it is put together
 
@@ -277,8 +335,9 @@ The JS build's `?query` flags, as command line arguments:
 | `canvas.rs` | a CPU pixel canvas implementing the slice of the 2d context the game uses |
 | `sprites.rs` | every sprite, baked procedurally at boot |
 | `items.rs` | modular gear: stats *and* the pixel-art parameters it is drawn from |
-| `world.rs` | map generation per biome, props, collision |
+| `world.rs` | carving rooms, corridors, liquids and bridges; collision |
 | `atlas.rs` | the atlas of nodes, the biome table, the map being run |
+| `minimap.rs` | the corner plan and the full-screen area map |
 | `skills.rs` | skill gems, aura gems, projectiles, damage, ailments |
 | `passives.rs` | the passive tree: its layout, and folding it into modifiers |
 | `stats.rs` | the character sheet: level + gear + passives + auras in one place |
@@ -310,7 +369,7 @@ cargo run --release -- --export-sprites     # writes assets/sprites/base/
 python3 tools/sprite-editor/serve.py        # http://127.0.0.1:8123/
 ```
 
-The export writes 198 images — every actor sheet, effect, projectile, decal,
+The export writes 407 images — every actor sheet, effect, projectile, decal,
 tile, prop, icon, gem, item icon and pickup — plus a `manifest.json` giving each
 one its frame size, anchor point, direction count and animation table, which is
 what lets the editor show frames and play animations rather than a flat bitmap.

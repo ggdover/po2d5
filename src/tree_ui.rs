@@ -3,8 +3,9 @@
 // on its own every time you level up, because there is a point burning a hole
 // in your pocket).
 //
-// Pan with WASD or by dragging. Click a node touching one you already own to
-// take it. Points come one per level and are never refunded.
+// Drag it about with the left mouse button held; a press that does not move
+// is a click, and a click on a node touching one you already own takes it.
+// Points come one per level and are never refunded.
 // ---------------------------------------------------------------------------
 
 use crate::canvas::Canvas;
@@ -75,10 +76,6 @@ impl TreeView {
         }
     }
 
-    pub fn pan(&mut self, dx: f32, dy: f32) {
-        self.cam.0 = clamp(self.cam.0 + dx, -520.0, 520.0);
-        self.cam.1 = clamp(self.cam.1 + dy, -520.0, 520.0);
-    }
 }
 
 pub fn click(view: &mut TreeView, game: &mut Game, mx: f32, my: f32) {
@@ -252,7 +249,7 @@ pub fn draw(c: &mut Canvas, view: &mut TreeView, game: &Game, mx: f32, my: f32) 
         Align::Center,
     );
     c.text_s(
-        "WASD OR DRAG TO PAN  -  T OR ESC CLOSES",
+        "DRAG WITH THE LEFT MOUSE BUTTON TO PAN  -  T OR ESC CLOSES",
         VIEW_WF / 2.0,
         VIEW_HF - 9.0,
         hex("#5a5468"),

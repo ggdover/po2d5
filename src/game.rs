@@ -14,7 +14,7 @@ use crate::sprites::*;
 use crate::state::*;
 use crate::ui::{self, Ui};
 use crate::util::*;
-use crate::world::{gen_biome_world, gen_world, try_move};
+use crate::world::{gen_biome_world, gen_world, nearest_open, try_move, Cell};
 
 // --- input ------------------------------------------------------------------
 
@@ -44,7 +44,10 @@ pub struct Input {
     pub p: bool,
     pub esc: bool,
     pub enter: bool,
+    /// m — the area map
     pub m: bool,
+    /// n — mute
+    pub n: bool,
 }
 
 impl Input {
@@ -144,7 +147,16 @@ pub fn start_run(game: &mut Game, sheets: &mut Sheets) {
         recalc_player(&mut game.player);
     }
     sheets.ensure_player_sheet(&game.player.eq);
+    // keep whatever biomes the atlas already has: a fresh run rerolls the
+    // layout but `--biome` has already stamped its choice over the nodes
+    let forced: Vec<Biome> = game.atlas.nodes.iter().map(|n| n.biome).collect();
     game.atlas = gen_atlas(&mut game.rng);
+    if !forced.is_empty() && forced.iter().all(|b| *b == forced[0]) {
+        for n in game.atlas.nodes.iter_mut() {
+            n.biome = forced[0];
+            n.name = format!("THE {}", biome(forced[0]).name);
+        }
+    }
     // one gem in the pack to start with, so there is a choice to make
     let pool = gem_drop_pool();
     let start = *game.rng.pick(&pool);
@@ -192,8 +204,9 @@ pub fn enter_node(game: &mut Game, sheets: &mut Sheets, node: usize) {
     // the node's own seed, so walking back into a map finds the same ground
     let mut wrng = Rng(Mulberry32::new(seed));
     game.world = gen_biome_world(&mut wrng, sheets, b);
-    game.player.x = game.world.w as f32 / 2.0;
-    game.player.y = game.world.h as f32 / 2.0;
+    let (ex, ey) = game.world.entrance;
+    game.player.x = ex;
+    game.player.y = ey;
     game.player.z = 0.0;
     game.player.leap = None;
     game.player.bv = None;
@@ -209,19 +222,28 @@ pub fn enter_node(game: &mut Game, sheets: &mut Sheets, node: usize) {
     game.cam.x = w2sx(game.player.x, game.player.y);
     game.cam.y = w2sy(game.player.x, game.player.y);
 
-    // packs scattered away from where you land, scaled to the size of the map
-    let packs = (game.world.w * game.world.h / 320).clamp(10, 26);
+    // packs spread through the rooms, never in the one you walk in through
+    let packs = (game.world.rooms.len() as i32 * 3 / 2).clamp(10, 26);
     for _ in 0..packs {
-        let mut x = game.rng.range(6.0, game.world.w as f32 - 6.0);
-        let mut y = game.rng.range(6.0, game.world.h as f32 - 6.0);
-        let mut tries = 0;
-        while dist(x, y, game.player.x, game.player.y) < 12.0 && tries < 40 {
-            tries += 1;
-            x = game.rng.range(6.0, game.world.w as f32 - 6.0);
-            y = game.rng.range(6.0, game.world.h as f32 - 6.0);
+        let mut placed = false;
+        for _ in 0..40 {
+            let x = game.rng.range(2.0, game.world.w as f32 - 2.0);
+            let y = game.rng.range(2.0, game.world.h as f32 - 2.0);
+            if !game.world.walkable(x as i32, y as i32) {
+                continue;
+            }
+            if dist(x, y, game.player.x, game.player.y) < 13.0 {
+                continue;
+            }
+            spawn_pack(game, x, y, false);
+            placed = true;
+            break;
         }
-        spawn_pack(game, x, y, false);
+        if !placed {
+            continue;
+        }
     }
+    game.world.reveal(game.player.x, game.player.y, 11.0);
     game.next_wave = game.time + 14.0;
     game.state = GameState::Play;
     let (name, goal, tier) = {
@@ -740,6 +762,8 @@ pub fn update(game: &mut Game, input: &Input, dt: f32, sheets: &Sheets) {
     if game.state != GameState::Play {
         return; // a portal or a death ended the level mid-frame
     }
+    let (px, py) = (game.player.x, game.player.y);
+    game.world.reveal(px, py, 11.0);
     update_monsters(game, dt, sheets);
     update_projectiles(game, dt);
     update_ground(game, dt);
@@ -754,18 +778,13 @@ pub fn update(game: &mut Game, input: &Input, dt: f32, sheets: &Sheets) {
         None => false,
     };
     if open_portal {
-        let (px, py) = (game.player.x, game.player.y);
-        let mut x = px + game.player.aim.cos() * 2.2;
-        let mut y = py + game.player.aim.sin() * 2.2;
-        if crate::world::blocked(&game.world, x, y, 0.6) {
-            x = px;
-            y = py;
-        }
+        // at the far end of the map, so clearing it means crossing it
+        let (x, y) = nearest_open(&game.world, game.world.exit.0, game.world.exit.1);
         if let Some(l) = game.level.as_mut() {
             l.portal = Some((x, y));
         }
         game.sfx(SfxId::LevelUp);
-        game.msg("THE WAY BACK OPENS - STEP THROUGH IT", hex("#c86bff"));
+        game.msg("THE WAY BACK HAS OPENED - FIND IT", hex("#c86bff"));
         game.fx_light(x, y, 110.0, rgba(180, 110, 255, 0.8), 1.2);
         game.shake(4.0);
     }
@@ -779,21 +798,19 @@ pub fn update(game: &mut Game, input: &Input, dt: f32, sheets: &Sheets) {
     if want_waves && game.time > game.next_wave && game.monsters.len() < 60 && game.player.hp > 0.0
     {
         game.next_wave = game.time + game.rng.range(11.0, 17.0);
-        let a = game.rng.range(0.0, TAU);
-        let d1 = game.rng.range(13.0, 17.0);
-        let d2 = game.rng.range(13.0, 17.0);
-        let x = clamp(
-            game.player.x + a.cos() * d1,
-            4.0,
-            game.world.w as f32 - 4.0,
-        );
-        let y = clamp(
-            game.player.y + a.sin() * d2,
-            4.0,
-            game.world.h as f32 - 4.0,
-        );
-        let deep = game.player.level >= 5;
-        spawn_pack(game, x, y, deep);
+        // in a maze most of what is near you is solid rock, so keep looking
+        for _ in 0..30 {
+            let a = game.rng.range(0.0, TAU);
+            let d = game.rng.range(11.0, 18.0);
+            let x = clamp(game.player.x + a.cos() * d, 3.0, game.world.w as f32 - 3.0);
+            let y = clamp(game.player.y + a.sin() * d, 3.0, game.world.h as f32 - 3.0);
+            if !game.world.walkable(x as i32, y as i32) {
+                continue;
+            }
+            let deep = game.player.level >= 5;
+            spawn_pack(game, x, y, deep);
+            break;
+        }
     }
 
     let mut i = game.texts.len();
@@ -844,21 +861,24 @@ pub fn update(game: &mut Game, input: &Input, dt: f32, sheets: &Sheets) {
             game.particles.remove(i);
         }
     }
-    // drifting embers
-    if game.rng.chance(dt * 5.0) {
-        let x = game.player.x + game.rng.range(-8.0, 8.0);
-        let y = game.player.y + game.rng.range(-8.0, 8.0);
-        let z = game.rng.range(0.0, 6.0);
+    // whatever is in the air here: embers, snow, spores, fireflies
+    let bd = biome(game.world.biome);
+    if game.rng.chance(dt * bd.mote_rate) {
+        let x = game.player.x + game.rng.range(-9.0, 9.0);
+        let y = game.player.y + game.rng.range(-9.0, 9.0);
+        let z = game.rng.range(0.0, 9.0);
         let vx = game.rng.range(-0.3, 0.3);
         let vy = game.rng.range(-0.3, 0.3);
-        let vz = game.rng.range(2.0, 5.0);
-        let amb = game.world.ambient;
-        let col = *game.rng.pick(&[
-            hex("#ff9a3c"),
-            hex("#e0561f"),
-            shade(amb, 1.7),
-        ]);
-        let ttl = game.rng.range(1.5, 3.0);
+        // a positive rise floats up (embers, spores); a negative one falls (snow)
+        let vz = if bd.mote_rise >= 0.0 {
+            game.rng.range(bd.mote_rise * 0.5, bd.mote_rise * 1.5)
+        } else {
+            game.rng.range(bd.mote_rise * 1.5, bd.mote_rise * 0.5)
+        };
+        let col = *game
+            .rng
+            .pick(&[bd.motes, shade(bd.motes, 0.72), shade(bd.motes, 1.25)]);
+        let ttl = game.rng.range(1.5, 3.4);
         game.particles.push(Particle {
             x,
             y,
@@ -866,7 +886,7 @@ pub fn update(game: &mut Game, input: &Input, dt: f32, sheets: &Sheets) {
             vx,
             vy,
             vz,
-            grav: -1.0,
+            grav: if bd.mote_rise >= 0.0 { -1.0 } else { 0.0 },
             col,
             ttl,
             size: 1.0,
@@ -928,10 +948,24 @@ pub fn demo_drive(game: &mut Game, input: &mut Input) {
         input.mx = sx_of(game, bx, by);
         input.my = sy_of(game, bx, by) - 10.0;
     }
-    input.up = (game.time * 0.7).sin() > 0.0;
-    input.right = (game.time * 0.7).cos() > 0.0;
-    input.down = !input.up;
-    input.left = !input.right;
+    // close the distance when there is something to close it on, and wander
+    // otherwise — in a maze, circle-strafing an empty room finds nothing
+    match best {
+        Some((bx, by)) if bd > 3.5 => {
+            let a = (by - game.player.y).atan2(bx - game.player.x);
+            let sd = screen_dir(a.cos(), a.sin());
+            input.right = sd.0 > 0.15;
+            input.left = sd.0 < -0.15;
+            input.down = sd.1 > 0.15;
+            input.up = sd.1 < -0.15;
+        }
+        _ => {
+            input.up = (game.time * 0.31).sin() > 0.0;
+            input.right = (game.time * 0.23).cos() > 0.0;
+            input.down = !input.up;
+            input.left = !input.right;
+        }
+    }
     if game.time > game.demo_next {
         game.demo_next = game.time + 0.7;
         let filled: Vec<usize> = (0..game.player.slots.len())
@@ -951,6 +985,39 @@ pub fn sx_of(game: &Game, wx: f32, wy: f32) -> f32 {
 }
 pub fn sy_of(game: &Game, wx: f32, wy: f32) -> f32 {
     w2sy(wx, wy) - game.cam.y + VIEW_HF / 2.0 + game.shy
+}
+
+
+/// The rectangle of tiles that could possibly be on screen. Maps run to 88x88
+/// now, and walking all 7,700 of them twice a frame to find the few hundred
+/// that are visible is work for nothing.
+fn visible_tiles(game: &Game, w: &crate::world::World) -> (i32, i32, i32, i32) {
+    let m = 48.0;
+    let mut x0 = f32::MAX;
+    let mut x1 = f32::MIN;
+    let mut y0 = f32::MAX;
+    let mut y1 = f32::MIN;
+    for (cx, cy) in [
+        (-m, -m),
+        (VIEW_WF + m, -m),
+        (-m, VIEW_HF + m),
+        (VIEW_WF + m, VIEW_HF + m),
+    ] {
+        let sx = cx + game.cam.x - VIEW_WF / 2.0 - game.shx;
+        let sy = cy + game.cam.y - VIEW_HF / 2.0 - game.shy;
+        let wx = s2wx(sx, sy);
+        let wy = s2wy(sx, sy);
+        x0 = x0.min(wx);
+        x1 = x1.max(wx);
+        y0 = y0.min(wy);
+        y1 = y1.max(wy);
+    }
+    (
+        (x0.floor() as i32 - 1).max(0),
+        (x1.ceil() as i32 + 1).min(w.w - 1),
+        (y0.floor() as i32 - 1).max(0),
+        (y1.ceil() as i32 + 1).min(w.h - 1),
+    )
 }
 
 pub struct Renderer {
@@ -1047,6 +1114,7 @@ fn draw_player_at(g: &mut Canvas, game: &Game, sheets: &Sheets, sx: f32, sy: f32
 }
 
 enum Draw {
+    Wall(i32, i32),
     Prop(usize),
     Drop(usize),
     Monster(usize),
@@ -1094,20 +1162,28 @@ pub fn render(
 
     let w = &game.world;
 
-    // ---- ground tiles ----
-    for ty in 0..w.h {
-        for tx in 0..w.w {
+    // ---- ground and liquid ----
+    let ground = sheets.ground(w.biome);
+    let liquid = sheets.liquid(w.biome);
+    let lframe = ((game.time * 5.0) as usize) % liquid.len();
+    let (vx0, vx1, vy0, vy1) = visible_tiles(game, w);
+    for ty in vy0..=vy1 {
+        for tx in vx0..=vx1 {
             let sx = sx_of(game, tx as f32, ty as f32);
             let sy = sy_of(game, tx as f32, ty as f32);
             if sx < -34.0 || sx > VIEW_WF + 2.0 || sy < -18.0 || sy > VIEW_HF + 2.0 {
                 continue;
             }
-            let t = w.tiles[(ty * w.w + tx) as usize] as usize;
-            c.blit(
-                &sheets.tiles[t],
-                (sx - 16.0).round() as i32,
-                sy.round() as i32,
-            );
+            let cell = w.cells[(ty * w.w + tx) as usize];
+            let img = match cell {
+                Cell::Wall => continue, // walls stand up, so they go in the sort
+                Cell::Liquid | Cell::Bridge => {
+                    // the shimmer drifts by tile so a lake is not one flat sheet
+                    &liquid[(lframe + (tx + ty * 3) as usize) % liquid.len()]
+                }
+                Cell::Floor => &ground[w.tiles[(ty * w.w + tx) as usize] as usize % ground.len()],
+            };
+            c.blit(img, (sx - 16.0).round() as i32, sy.round() as i32);
         }
     }
 
@@ -1149,13 +1225,35 @@ pub fn render(
     // ---- build the depth-sorted draw list ----
     let mut list: Vec<(f32, Draw)> = Vec::new();
 
+    // a wall block only needs drawing if something can see a face of it
+    for ty in vy0..=vy1 {
+        for tx in vx0..=vx1 {
+            if w.cells[(ty * w.w + tx) as usize] != Cell::Wall {
+                continue;
+            }
+            let sx = sx_of(game, tx as f32, ty as f32);
+            let sy = sy_of(game, tx as f32, ty as f32);
+            if sx < -40.0 || sx > VIEW_WF + 40.0 || sy < -50.0 || sy > VIEW_HF + 40.0 {
+                continue;
+            }
+            let buried = (-1..=1).all(|dy| {
+                (-1..=1).all(|dx| w.cell(tx + dx, ty + dy) == Cell::Wall)
+            });
+            if buried {
+                continue;
+            }
+            list.push((sy_of(game, tx as f32 + 0.5, ty as f32 + 0.5), Draw::Wall(tx, ty)));
+        }
+    }
     for (i, pr) in w.props.iter().enumerate() {
         let sx = sx_of(game, pr.x, pr.y);
         let sy = sy_of(game, pr.x, pr.y);
         if sx < -40.0 || sx > VIEW_WF + 40.0 || sy < -60.0 || sy > VIEW_HF + 40.0 {
             continue;
         }
-        list.push((sy, Draw::Prop(i)));
+        // a bridge is walked over, so it lies under everything else
+        let key = if pr.kind == PropKind::Bridge { sy - 900.0 } else { sy };
+        list.push((key, Draw::Prop(i)));
     }
     for (i, d) in game.drops.iter().enumerate() {
         let sx = sx_of(game, d.x, d.y);
@@ -1199,6 +1297,14 @@ pub fn render(
 
     for (_, it) in &list {
         match *it {
+            Draw::Wall(tx, ty) => {
+                let art = sheets.wall(w.biome);
+                c.blit(
+                    &art.img,
+                    (sx_of(game, tx as f32, ty as f32) - art.ax).round() as i32,
+                    (sy_of(game, tx as f32, ty as f32) - art.ay).round() as i32,
+                );
+            }
             Draw::Prop(i) => {
                 let pr = &w.props[i];
                 let sx = sx_of(game, pr.x, pr.y);
@@ -1407,12 +1513,34 @@ pub fn render(
     let light = &mut g.light;
     light.fill(w.ambient);
     let p = &game.player;
+    let bd = biome(w.biome);
     light.add_light(
         sx_of(game, p.x, p.y),
         sy_of(game, p.x, p.y) - 8.0,
         135.0,
-        rgba(255, 225, 185, 0.9),
+        rgba(255, 225, 185, 0.9 * bd.light),
     );
+    // lava and glowing shallows light the room they are in
+    if let Some((lr, lcol)) = bd.liquid.light() {
+        let (vx0, vx1, vy0, vy1) = visible_tiles(game, w);
+        for ty in vy0..=vy1 {
+            for tx in vx0..=vx1 {
+                if w.cells[(ty * w.w + tx) as usize] != Cell::Liquid {
+                    continue;
+                }
+                // one light per few tiles is plenty, and much cheaper
+                if (tx + ty * 2) % 5 != 0 {
+                    continue;
+                }
+                let sx = sx_of(game, tx as f32 + 0.5, ty as f32 + 0.5);
+                let sy = sy_of(game, tx as f32 + 0.5, ty as f32 + 0.5);
+                if sx < -40.0 || sx > VIEW_WF + 40.0 || sy < -40.0 || sy > VIEW_HF + 40.0 {
+                    continue;
+                }
+                light.add_light(sx, sy, lr, lcol);
+            }
+        }
+    }
     for &li in &w.lights {
         let l = &w.props[li];
         let def = sheets.prop(l.kind);
@@ -1489,6 +1617,14 @@ pub fn render(
             ui::draw(c, panels, game, sheets, input);
         } else {
             draw_ui(c, game, sheets);
+            if game.level.is_some() {
+                let x0 = if panels.stats_open {
+                    ui::stats_panel_left()
+                } else {
+                    VIEW_WF
+                };
+                crate::minimap::draw_mini(c, game, x0);
+            }
             ui::draw(c, panels, game, sheets, input);
         }
         draw_cursor(c, game, input);
@@ -1866,16 +2002,22 @@ fn draw_overlay_effects(c: &mut Canvas, game: &Game, sheets: &Sheets) {
                 let sy = sy_of(game, *x, *y);
                 let flick = (t * 60.0).floor() as u32;
                 let mut rnd = Mulberry32::new(flick.wrapping_mul(2654435761));
-                c.alpha = 1.0 - k * 0.7;
-                // a jagged column falling out of the top of the screen
-                let mut pts = vec![(sx, sy - 220.0)];
+                // a jagged column, brightest where it lands and thinning out
+                // toward the sky it came from
+                let top = sy - 132.0;
+                let mut pts = vec![(sx, top)];
                 for s in 1..=7 {
                     let f = s as f32 / 7.0;
-                    let jx = if s == 7 { 0.0 } else { (rnd.next() - 0.5) * 14.0 };
-                    pts.push((sx + jx, lerp(sy - 220.0, sy, f)));
+                    let jx = if s == 7 { 0.0 } else { (rnd.next() - 0.5) * 13.0 };
+                    pts.push((sx + jx, lerp(top, sy, f)));
                 }
-                c.stroke_polyline(&pts, 3.0, *col);
-                c.stroke_polyline(&pts, 1.0, hex("#ffffff"));
+                for i in 0..pts.len().saturating_sub(1) {
+                    let f = i as f32 / (pts.len() - 1) as f32;
+                    c.alpha = (1.0 - k * 0.7) * (0.25 + f * 0.75);
+                    c.stroke_polyline(&pts[i..i + 2], 3.0, *col);
+                    c.stroke_polyline(&pts[i..i + 2], 1.0, hex("#ffffff"));
+                }
+                c.alpha = 1.0 - k * 0.7;
                 c.stroke_ellipse(sx, sy, 26.0 * (1.0 + k), 13.0 * (1.0 + k), 1.0, *col);
                 c.alpha = 1.0;
             }
@@ -2003,7 +2145,14 @@ fn draw_floating_text(c: &mut Canvas, game: &Game) {
 }
 
 fn draw_vignette(c: &mut Canvas, vignette: &Canvas, game: &Game) {
-    c.blit(vignette, 0, 0);
+    let v = biome(game.world.biome).vignette;
+    if v >= 0.99 {
+        c.blit(vignette, 0, 0);
+    } else if v > 0.02 {
+        c.alpha = v;
+        c.blit(vignette, 0, 0);
+        c.alpha = 1.0;
+    }
     let p = &game.player;
     if p.hurt_t > 0.0 {
         c.alpha = p.hurt_t * 0.9;
@@ -2061,6 +2210,29 @@ fn draw_orb(
 
 fn draw_ui(c: &mut Canvas, game: &Game, sheets: &Sheets) {
     let p = &game.player;
+
+    // A bright biome would swallow the HUD, so the top and bottom of the frame
+    // fade to dark behind it. The middle of the screen stays untouched.
+    c.fill_rect_vgrad(
+        0.0,
+        0.0,
+        VIEW_WF,
+        28.0,
+        0.0,
+        28.0,
+        rgba(5, 4, 9, 0.55),
+        [0, 0, 0, 0],
+    );
+    c.fill_rect_vgrad(
+        0.0,
+        VIEW_HF - 72.0,
+        VIEW_WF,
+        72.0,
+        VIEW_HF - 72.0,
+        VIEW_HF,
+        [0, 0, 0, 0],
+        rgba(5, 4, 9, 0.62),
+    );
 
     // message log
     let mut my2 = VIEW_HF - 66.0;
@@ -2398,7 +2570,7 @@ fn draw_title(c: &mut Canvas, game: &Game) {
         "Q E F C 1 2 3 - SKILL GEMS",
         "R - INVENTORY        G - GEM LIBRARY",
         "T - PASSIVE TREE     P - CHARACTER SHEET",
-        "ESC - MENU           M - MUTE",
+        "ESC - MENU     M - AREA MAP     N - MUTE",
     ]
     .into_iter()
     .enumerate()

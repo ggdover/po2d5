@@ -81,6 +81,29 @@ fn prop_slug(k: PropKind) -> &'static str {
         PropKind::Tree => "tree",
         PropKind::Shroom => "shroom",
         PropKind::Torch => "torch",
+        PropKind::Cactus => "cactus",
+        PropKind::CactusSmall => "cactus_small",
+        PropKind::PalmTree => "palm",
+        PropKind::DeadBush => "dead_bush",
+        PropKind::DesertRock => "desert_rock",
+        PropKind::SnowTree => "snow_tree",
+        PropKind::IceSpike => "ice_spike",
+        PropKind::Snowdrift => "snowdrift",
+        PropKind::FrozenRock => "frozen_rock",
+        PropKind::LavaRock => "lava_rock",
+        PropKind::MagmaVent => "magma_vent",
+        PropKind::CharredTree => "charred_tree",
+        PropKind::Obsidian => "obsidian",
+        PropKind::JungleTree => "jungle_tree",
+        PropKind::Fern => "fern",
+        PropKind::Reeds => "reeds",
+        PropKind::GlowMushroom => "glow_mushroom",
+        PropKind::GlowFlower => "glow_flower",
+        PropKind::Coral => "coral",
+        PropKind::SaltCrystal => "salt_crystal",
+        PropKind::FungalCap => "fungal_cap",
+        PropKind::Obelisk => "obelisk",
+        PropKind::Bridge => "bridge",
     }
 }
 
@@ -96,7 +119,7 @@ const FX_SLUGS: [(u8, &str); 9] = [
     (8, "flame"),
 ];
 
-const PROJ_SLUGS: [(u8, &str); 8] = [
+const PROJ_SLUGS: [(u8, &str); 9] = [
     (0, "fireball"),
     (1, "frostbolt"),
     (2, "knife"),
@@ -105,6 +128,7 @@ const PROJ_SLUGS: [(u8, &str); 8] = [
     (5, "cultbolt"),
     (6, "spark"),
     (7, "balllightning"),
+    (8, "venom"),
 ];
 
 /// Every weapon that can be painted: the player's, and the ones monsters carry.
@@ -536,12 +560,36 @@ pub fn slots(s: &mut Sheets) -> Vec<Slot<'_>> {
         });
     }
 
-    for (i, t) in s.tiles.iter_mut().enumerate() {
+    for (bi, set) in s.tiles.iter_mut().enumerate() {
+        let slug = crate::atlas::biome(crate::atlas::BIOMES[bi]).short.to_lowercase();
+        for (i, t) in set.iter_mut().enumerate() {
+            v.push(Slot {
+                name: format!("tile_{slug}_{i}"),
+                category: "environment",
+                meta: SlotKindMeta::Static { ax: 16.0, ay: 0.0 },
+                img: t,
+            });
+        }
+    }
+    for (bi, set) in s.liquids.iter_mut().enumerate() {
+        let slug = crate::atlas::biome(crate::atlas::BIOMES[bi]).short.to_lowercase();
+        for (i, t) in set.iter_mut().enumerate() {
+            v.push(Slot {
+                name: format!("liquid_{slug}_{i}"),
+                category: "environment",
+                meta: SlotKindMeta::Static { ax: 16.0, ay: 0.0 },
+                img: t,
+            });
+        }
+    }
+    for (bi, a) in s.walls.iter_mut().enumerate() {
+        let slug = crate::atlas::biome(crate::atlas::BIOMES[bi]).short.to_lowercase();
+        let (ax, ay) = (a.ax, a.ay);
         v.push(Slot {
-            name: format!("tile_{i}"),
+            name: format!("wall_{slug}"),
             category: "environment",
-            meta: SlotKindMeta::Static { ax: 16.0, ay: 0.0 },
-            img: t,
+            meta: SlotKindMeta::Static { ax, ay },
+            img: &mut a.img,
         });
     }
     for (i, p) in s.props.iter_mut().enumerate() {
