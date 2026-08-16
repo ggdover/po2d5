@@ -17,16 +17,22 @@
 #![allow(clippy::manual_range_contains)]
 #![allow(clippy::too_many_arguments)]
 
+mod atlas;
 mod canvas;
 mod entities;
 mod game;
 mod gearmenu;
+mod inventory;
 mod items;
+mod passives;
 mod sfx;
 mod skills;
 mod sprite_assets;
 mod sprites;
 mod state;
+mod stats;
+mod tree_ui;
+mod ui;
 mod util;
 mod world;
 
@@ -42,10 +48,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::game::{Input as GameInput, Renderer};
-use crate::gearmenu::GearMenu;
 use crate::sfx::{SfxId, SFX_IDS};
 use crate::sprites::Sheets;
 use crate::state::{Game, GameState};
+use crate::ui::Ui;
 use crate::util::{w2sx, w2sy, VIEW_H, VIEW_W};
 
 // --- command line (the JS build's ?query flags) ------------------------------
@@ -76,6 +82,9 @@ struct Flags {
     icon_mode: Option<String>,
     /// fill the monitor instead of opening a 960x540 window
     fullscreen: bool,
+    /// open a panel straight away, for screenshots: inventory, library, tree,
+    /// stats or menu
+    ui: Option<String>,
 }
 
 fn parse_flags() -> Flags {
@@ -113,6 +122,7 @@ fn parse_flags() -> Flags {
             "icon-status" => f.icon_status = true,
             "icon-mode" => f.icon_mode = next_value(&mut i),
             "fullscreen" => f.fullscreen = true,
+            "ui" => f.ui = next_value(&mut i),
             _ => {}
         }
         i += 1;
@@ -135,7 +145,7 @@ struct SheetsRes(Sheets);
 struct RendererRes(Renderer);
 
 #[derive(Resource, Default)]
-struct MenuRes(GearMenu);
+struct UiRes(Ui);
 
 #[derive(Resource, Default)]
 struct InputRes(GameInput);
@@ -158,6 +168,7 @@ struct AmbientLoop;
 enum AppState {
     #[default]
     Title,
+    Atlas,
     Play,
     Dead,
 }
@@ -235,7 +246,7 @@ fn main() {
             volume: Volume::Linear(crate::sfx::MASTER),
         })
         .insert_resource(flags)
-        .init_resource::<MenuRes>()
+        .init_resource::<UiRes>()
         .init_resource::<InputRes>()
         .init_state::<AppState>()
         .add_systems(Startup, setup)
@@ -337,7 +348,7 @@ fn setup(
                 g.start_eq = Some(eq);
                 sheets.ensure_player_sheet(&eq);
                 g.player.eq = eq;
-                entities::recalc_eq(&mut g.player);
+                entities::recalc_player(&mut g.player);
             }
             None => eprintln!("--loadout: unknown item in '{spec}', ignoring"),
         }
@@ -348,17 +359,28 @@ fn setup(
     }
 
     // --- ?warp=N: simulate N seconds instantly, for headless QA ---
-    if flags.warp > 0 && g.state == GameState::Play {
+    if flags.warp > 0 && g.state != GameState::Title {
         let mut input = GameInput::default();
         let steps = flags.warp * 60;
         for _ in 0..steps {
-            if g.state != GameState::Play {
-                break;
+            match g.state {
+                GameState::Play => {
+                    if g.demo {
+                        game::demo_drive(&mut g, &mut input);
+                    }
+                    game::update(&mut g, &input, 1.0 / 60.0, &sheets);
+                }
+                // a warp long enough to finish a map keeps going into the next
+                GameState::Atlas if g.demo => {
+                    let next = (0..g.atlas.nodes.len())
+                        .find(|n| !g.atlas.nodes[*n].completed)
+                        .unwrap_or(0);
+                    game::enter_node(&mut g, &mut sheets, next);
+                }
+                GameState::Dead if g.demo => game::resurrect(&mut g),
+                _ => break,
             }
-            if g.demo {
-                game::demo_drive(&mut g, &mut input);
-            }
-            game::update(&mut g, &input, 1.0 / 60.0, &sheets);
+            g.leveled = false; // no tree pop-ups during a headless warp
         }
     }
 
@@ -427,11 +449,12 @@ fn gather_input(
     i.left = keys.pressed(KeyCode::KeyA);
     i.right = keys.pressed(KeyCode::KeyD);
     i.space = keys.pressed(KeyCode::Space);
+    // R opens the inventory now, so the sixth gem slot is on C
     let slot_codes = [
         KeyCode::KeyQ,
         KeyCode::KeyE,
-        KeyCode::KeyR,
         KeyCode::KeyF,
+        KeyCode::KeyC,
         KeyCode::Digit1,
         KeyCode::Digit2,
         KeyCode::Digit3,
@@ -440,6 +463,9 @@ fn gather_input(
         i.slot_keys[n] = keys.pressed(code);
     }
     i.g = keys.just_pressed(KeyCode::KeyG);
+    i.r_key = keys.just_pressed(KeyCode::KeyR);
+    i.t = keys.just_pressed(KeyCode::KeyT);
+    i.p = keys.just_pressed(KeyCode::KeyP);
     i.esc = keys.just_pressed(KeyCode::Escape);
     i.enter = keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter);
     i.m = keys.just_pressed(KeyCode::KeyM);
@@ -479,14 +505,16 @@ fn step_game(
     mut game: ResMut<GameRes>,
     mut sheets: ResMut<SheetsRes>,
     mut renderer: ResMut<RendererRes>,
-    mut menu: ResMut<MenuRes>,
+    mut panels: ResMut<UiRes>,
     mut volume: ResMut<GlobalVolume>,
     mut sounds: ResMut<Sounds>,
     mut commands: Commands,
+    mut exit: MessageWriter<AppExit>,
 ) {
     let dt = time.delta_secs().min(0.05);
     let g = &mut game.0;
     let i = &mut input.0;
+    let ui = &mut panels.0;
     g.shx = 0.0;
     g.shy = 0.0;
 
@@ -496,17 +524,43 @@ fn step_game(
         return;
     }
 
-    // --- window-level input the JS handled in its keydown/mousedown hooks ---
-    if i.g {
-        gearmenu::toggle(&mut menu.0, g);
-        if menu.0.open {
-            i.clear_held();
+    // --ui NAME: open a panel on the first frame, for headless screenshots
+    if let Some(name) = &flags.ui {
+        if !ui.opened_once {
+            ui.opened_once = true;
+            match name.as_str() {
+                "inventory" | "inv" => ui.inv_open = true,
+                "library" | "gear" => {
+                    ui.gear.open = true;
+                    ui.gear.layout();
+                }
+                "skills" => {
+                    ui.gear.open = true;
+                    ui.gear.tab = gearmenu::Tab::Skills;
+                    ui.gear.layout();
+                }
+                "auras" => {
+                    ui.gear.open = true;
+                    ui.gear.tab = gearmenu::Tab::Auras;
+                    ui.gear.layout();
+                }
+                "tree" => {
+                    ui.tree.open = true;
+                    ui.tree.recentre(&g.player.allocated);
+                }
+                "stats" => ui.stats_open = true,
+                "menu" | "esc" => ui.esc_open = true,
+                _ => {}
+            }
         }
-    } else if i.esc && menu.0.open {
-        menu.0.open = false;
-    } else if !menu.0.open {
+    }
+
+    // --- window-level input the JS handled in its keydown/mousedown hooks ---
+    ui::keys(ui, g, i);
+    ui::update(ui, i, dt);
+    if !ui.modal() {
         if i.enter && g.state == GameState::Dead {
-            game::start_run(g, &mut sheets.0);
+            game::resurrect(g);
         }
         if i.m {
             g.muted = !g.muted;
@@ -517,37 +571,78 @@ fn step_game(
             );
         }
     }
-    if i.click[0] {
-        if menu.0.open {
-            let (mx, my) = (i.mx, i.my);
-            gearmenu::click(&mut menu.0, g, mx, my);
-            i.spend(0);
-        } else if g.state == GameState::Title {
-            // startGame(): kick the audio context off, then roll a fresh run
-            if !sounds.started {
-                sounds.started = true;
-                commands.spawn((
-                    AudioPlayer(sounds.ambient.clone()),
-                    PlaybackSettings::LOOP,
-                    AmbientLoop,
-                ));
+    for (b, right) in [(0usize, false), (2usize, true)] {
+        if !i.click[b] {
+            continue;
+        }
+        let (mx, my) = (i.mx, i.my);
+        if ui::click(ui, g, &mut sheets.0, mx, my, right) {
+            i.spend(b);
+            continue;
+        }
+        if right {
+            continue;
+        }
+        match g.state {
+            GameState::Title => {
+                // startGame(): kick the audio context off, then roll a fresh run
+                if !sounds.started {
+                    sounds.started = true;
+                    commands.spawn((
+                        AudioPlayer(sounds.ambient.clone()),
+                        PlaybackSettings::LOOP,
+                        AmbientLoop,
+                    ));
+                }
+                game::start_run(g, &mut sheets.0);
+                i.spend(0);
             }
-            game::start_run(g, &mut sheets.0);
-            i.spend(0);
+            GameState::Atlas => {
+                let n = if ui.stats_open && mx > ui::stats_panel_left() {
+                    -1 // that patch of the atlas is behind the character sheet
+                } else {
+                    g.atlas.node_at(mx, my)
+                };
+                if n >= 0 {
+                    g.cleared = None;
+                    game::enter_node(g, &mut sheets.0, n as usize);
+                }
+                i.spend(0);
+            }
+            _ => {}
         }
     }
 
-    if flags.demo && g.state == GameState::Play {
-        game::demo_drive(g, i);
+    if flags.demo && !ui.modal() {
+        match g.state {
+            GameState::Play => game::demo_drive(g, i),
+            // the demo runs the whole loop: clear a map, come back, pick another
+            GameState::Atlas => {
+                let next = (0..g.atlas.nodes.len())
+                    .find(|n| !g.atlas.nodes[*n].completed)
+                    .unwrap_or(0);
+                game::enter_node(g, &mut sheets.0, next);
+            }
+            GameState::Dead => game::resurrect(g),
+            GameState::Title => {}
+        }
     }
 
     match g.state {
         GameState::Play => {
-            if !menu.0.open {
-                game::update(g, i, dt, &sheets.0); // the menu freezes the world
+            if !ui.modal() {
+                game::update(g, i, dt, &sheets.0); // a panel freezes the world
             }
         }
         GameState::Dead => g.time += dt,
+        GameState::Atlas => {
+            g.time += dt;
+            g.atlas.hover = if ui.modal() || (ui.stats_open && i.mx > ui::stats_panel_left()) {
+                -1
+            } else {
+                g.atlas.node_at(i.mx, i.my)
+            };
+        }
         GameState::Title => {
             // title: slow ambient pan over the world
             g.time += dt;
@@ -556,7 +651,22 @@ fn step_game(
         }
     }
 
-    game::render(&mut renderer.0, g, &mut sheets.0, &mut menu.0, i);
+    // a level-up hands you a point; the tree opens so you can spend it
+    if g.leveled {
+        g.leveled = false;
+        if !flags.demo && g.state == GameState::Play {
+            ui.close_all();
+            ui.tree.open = true;
+            ui.tree.recentre(&g.player.allocated);
+            i.clear_held();
+        }
+    }
+
+    game::render(&mut renderer.0, g, &mut sheets.0, ui, i);
+
+    if g.quit {
+        exit.write(AppExit::Success);
+    }
 }
 
 /// Upload the finished frame and keep the sprite at an integer pixel scale.
@@ -598,6 +708,7 @@ fn sync_state(
 ) {
     let want = match game.0.state {
         GameState::Title => AppState::Title,
+        GameState::Atlas => AppState::Atlas,
         GameState::Play => AppState::Play,
         GameState::Dead => AppState::Dead,
     };

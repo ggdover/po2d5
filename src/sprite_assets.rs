@@ -20,7 +20,7 @@
 
 use crate::canvas::Canvas;
 use crate::items::{item, items, Equipment, Item, ItemId, SlotKind, WpnArt};
-use crate::skills::{gem, GEM_ORDER};
+
 use crate::sprites::{
     actor_def, bake_item_icon, bake_item_icon_from, bake_weapon_sprite, ActorDef, ActorKind, Anim,
     AnimId, Art, PropKind, Sheet, Sheets, PROP_KINDS, WPN_GRIP_X, WPN_GRIP_Y, WPN_SPRITE_H,
@@ -96,13 +96,15 @@ const FX_SLUGS: [(u8, &str); 9] = [
     (8, "flame"),
 ];
 
-const PROJ_SLUGS: [(u8, &str); 6] = [
+const PROJ_SLUGS: [(u8, &str); 8] = [
     (0, "fireball"),
     (1, "frostbolt"),
     (2, "knife"),
     (3, "arrow"),
     (4, "bolt"),
     (5, "cultbolt"),
+    (6, "spark"),
+    (7, "balllightning"),
 ];
 
 /// Every weapon that can be painted: the player's, and the ones monsters carry.
@@ -567,7 +569,7 @@ pub fn slots(s: &mut Sheets) -> Vec<Slot<'_>> {
     for (i, sh) in s.gems.iter_mut().enumerate() {
         let meta = sheet_meta(sh);
         v.push(Slot {
-            name: format!("gem_{}", gem(GEM_ORDER[i]).key),
+            name: format!("gem_{}", crate::skills::gem_sprite_key(i)),
             category: "pickups",
             meta,
             img: &mut sh.img,
@@ -1156,6 +1158,7 @@ impl AnimId {
             AnimId::Melee => "melee",
             AnimId::Cast => "cast",
             AnimId::Slam => "slam",
+            AnimId::Leap => "leap",
             AnimId::Dash => "dash",
             AnimId::Reload => "reload",
             AnimId::Attack => "attack",

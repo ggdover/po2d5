@@ -26,6 +26,8 @@ pub enum AnimId {
     Melee,
     Cast,
     Slam,
+    /// launching, airborne, and coming down weapon-first — leap slam
+    Leap,
     Dash,
     Reload,
     Attack,
@@ -385,12 +387,13 @@ pub fn actor_def(kind: ActorKind) -> ActorDef {
     }
 }
 
-const PLAYER_ANIMS: [(AnimId, usize, f32, bool); 7] = [
+const PLAYER_ANIMS: [(AnimId, usize, f32, bool); 8] = [
     (AnimId::Idle, 4, 6.0, true),
     (AnimId::Run, 8, 14.0, true),
     (AnimId::Melee, 5, 16.0, false),
     (AnimId::Cast, 5, 12.0, false),
     (AnimId::Slam, 6, 12.0, false),
+    (AnimId::Leap, 6, 12.0, false),
     (AnimId::Dash, 3, 18.0, false),
     (AnimId::Reload, 5, 6.0, false),
 ];
@@ -647,6 +650,48 @@ pub fn actor_pose(def: &ActorDef, anim: AnimId, t: f32, f: usize) -> Pose {
             let h = hand(1.5, -0.5, if f >= 3 { 2.0 } else { 6.0 });
             p.hands = [h, h];
             p.lean = if f >= 3 { 2.0 } else { 0.0 };
+        }
+        AnimId::Leap => {
+            // crouch, launch, tuck at the top of the arc, then drive the
+            // weapon down ahead of you and land on it
+            let y_off = [1.0, -6.0, -12.0, -9.0, 0.0, 0.0];
+            let cr = [3.0, 0.0, 0.0, 0.0, 3.5, 2.0];
+            let smr = [0.0, 0.0, 0.0, 0.6, 1.0, 0.3];
+            p.y_off = y_off[f];
+            p.crouch = cr[f];
+            p.smear = smr[f];
+            p.lean = [-2.0, -1.0, 1.0, 2.5, 3.0, 1.0][f];
+            p.feet = [
+                ([0.0, 2.0, 3.0, 1.0, -2.0, -1.0][f], [0.0, 2.5, 3.0, 2.0, 0.0, 0.0][f]),
+                ([0.0, 1.0, 2.5, 0.5, -1.5, -0.5][f], [0.0, 1.5, 2.5, 1.5, 0.0, 0.0][f]),
+            ];
+            if hafted {
+                // overhead through the whole arc, then buried in the ground
+                let sw = [-0.5, -1.1, -1.3, 1.2, 2.6, 0.8];
+                p.wpn = Some(WpnPose {
+                    sw: sw[f] * heft,
+                    fwd: [1.0, 0.4, 0.2, 2.6, 3.8, 3.2][f],
+                    side: [0.5, 0.7, 0.9, 0.4, 0.0, 0.3][f],
+                    rise: [2.2, 4.2, 5.2, 3.0, 0.6, 0.5][f],
+                    two: true,
+                    ..Default::default()
+                });
+            }
+            if ranged {
+                p.wpn = Some(WpnPose {
+                    fwd: [1.6, 1.2, 1.0, 1.8, 2.4, 3.0][f],
+                    side: 1.4,
+                    rise: [0.4, 0.8, 1.0, 0.8, 0.4, 0.2][f],
+                    draw: xbow_draw,
+                    ..Default::default()
+                });
+            }
+            let h = hand(
+                [0.5, -0.5, -1.0, 1.5, 2.5, 1.5][f],
+                -0.5,
+                [5.0, 6.5, 7.0, 5.0, 2.0, 3.5][f],
+            );
+            p.hands = [h, h];
         }
         AnimId::Dash => {
             p.lean = 4.0;
@@ -2088,6 +2133,32 @@ fn bake_projectile(kind: ProjKind) -> Sheet {
                     );
                 }
             }
+            ProjKind::Spark => {
+                // a jittering scribble of current, redrawn every frame
+                let mut x = ox + 5.0;
+                let mut y = 6.0;
+                for _ in 0..5 {
+                    let nx = x + 2.0 + rnd.next() * 1.5;
+                    let ny = 3.0 + rnd.next() * 6.0;
+                    g.pline(x, y, nx, ny, hex("#ffe66a"), 1);
+                    x = nx;
+                    y = ny;
+                }
+                g.p(ox + 13.0, 5.0, hex("#fff7d0"), 2, 2);
+                g.alpha = 0.5;
+                g.px1(ox + 3.0, 4.0 + rnd.next() * 4.0, hex("#c8b03c"));
+                g.alpha = 1.0;
+            }
+            ProjKind::BallLightning => {
+                // a fat slow orb with current crawling round its rim
+                g.fill_circle(ox + 10.0, 6.0, 5.0, hex("#8a7a1a"));
+                g.fill_circle(ox + 10.0, 6.0, 4.0, hex("#e8e66a"));
+                g.fill_circle(ox + 10.0, 6.0, 2.0, hex("#fff7d0"));
+                for i in 0..5 {
+                    let a = (f as f32 * 0.7 + i as f32 * TAU / 5.0) % TAU;
+                    g.px1(ox + 10.0 + a.cos() * 5.0, 6.0 + a.sin() * 5.0, hex("#ffffff"));
+                }
+            }
         }
     }
     Sheet {
@@ -2678,9 +2749,31 @@ fn bake_prop(name: PropKind) -> PropDef {
 // SKILL ICONS (12x12)
 // ============================================================================
 
+// --- skill gem icons ---------------------------------------------------------
+// Each is a 12x12 sigil drawn from a handful of primitives. Auras share a
+// visual language — an emblem inside a broken ring — so the passive half of the
+// library reads as one family at a glance.
+
+/// the ring of an aura icon: dots on a circle, in the aura's own colour
+fn aura_ring(g: &mut Canvas, col: Rgba) {
+    let mut a = 0.0f32;
+    while a < TAU {
+        g.px1(6.0 + a.cos() * 5.2, 6.0 + a.sin() * 5.2, col);
+        a += TAU / 10.0;
+    }
+}
+
+fn drop_shape(g: &mut Canvas, cx: f32, cy: f32, col: Rgba, lite: Rgba) {
+    g.fill_circle(cx, cy + 1.0, 2.5, col);
+    g.p(cx - 1.0, cy - 3.0, col, 2, 3);
+    g.px1(cx, cy - 3.0, lite);
+    g.px1(cx - 1.0, cy + 1.0, lite);
+}
+
 pub fn bake_icon(id: &str) -> Canvas {
     let mut g = Canvas::new(12, 12);
     match id {
+        // ---- the original nine ---------------------------------------------
         "strike" => {
             g.pline(2.0, 9.0, 9.0, 2.0, hex("#c8d2dd"), 1);
             g.p(8.0, 1.0, hex("#f0f6ff"), 2, 2);
@@ -2749,6 +2842,339 @@ pub fn bake_icon(id: &str) -> Canvas {
                 a += TAU / 3.0;
             }
             g.p(5.0, 5.0, hex("#7ddb5a"), 2, 2);
+        }
+
+        // ---- attacks ---------------------------------------------------------
+        "cleave" => {
+            // two crossing sweeps
+            let mut a = -0.9f32;
+            while a < 0.9 {
+                g.px1(3.0 + a.cos() * 7.0, 6.0 + a.sin() * 7.0, hex("#d8a06a"));
+                g.px1(3.0 + a.cos() * 5.5, 6.0 + a.sin() * 5.5, hex("#f0d8b8"));
+                a += 0.16;
+            }
+            g.p(1.0, 5.0, hex("#8a6a3a"), 2, 2);
+        }
+        "doublestrike" => {
+            g.pline(2.0, 10.0, 7.0, 2.0, hex("#e0c8a0"), 1);
+            g.pline(5.0, 10.0, 10.0, 2.0, hex("#e0c8a0"), 1);
+            g.p(6.0, 1.0, hex("#fff0d8"), 2, 1);
+            g.p(9.0, 1.0, hex("#fff0d8"), 2, 1);
+        }
+        "moltenstrike" => {
+            g.pline(1.0, 9.0, 6.0, 3.0, hex("#c8c8c8"), 1);
+            g.p(5.0, 2.0, hex("#f0f6ff"), 2, 2);
+            g.fill_circle(9.0, 8.0, 2.0, hex("#e0561f"));
+            g.fill_circle(9.0, 8.0, 1.0, hex("#ffd27a"));
+            g.px1(8.0, 4.0, hex("#ff9a3c"));
+            g.px1(11.0, 5.0, hex("#ff9a3c"));
+        }
+        "lightningstrike" => {
+            g.pline(1.0, 9.0, 6.0, 4.0, hex("#c8d2dd"), 1);
+            g.p(5.0, 3.0, hex("#f0f6ff"), 2, 2);
+            g.pline(8.0, 1.0, 9.0, 5.0, hex("#ffe66a"), 1);
+            g.pline(9.0, 5.0, 7.0, 6.0, hex("#ffe66a"), 1);
+            g.pline(7.0, 6.0, 10.0, 10.0, hex("#ffe66a"), 1);
+        }
+        "glacialhammer" => {
+            g.p(2.0, 1.0, hex("#5a8aa0"), 8, 4);
+            g.p(3.0, 2.0, hex("#8ae8ff"), 6, 2);
+            g.p(4.0, 2.0, hex("#eafcff"), 2, 1);
+            g.p(5.0, 5.0, hex("#4a5a68"), 2, 6);
+            g.pline(1.0, 11.0, 3.0, 9.0, hex("#9be8ff"), 1);
+            g.pline(10.0, 11.0, 8.0, 9.0, hex("#9be8ff"), 1);
+        }
+        "infernalblow" => {
+            g.p(2.0, 0.0, hex("#6a6050"), 8, 3);
+            g.p(3.0, 1.0, hex("#a89880"), 6, 1);
+            g.p(5.0, 3.0, hex("#4a4438"), 2, 3);
+            g.fill_circle(6.0, 9.0, 3.0, hex("#e0561f"));
+            g.fill_circle(6.0, 9.0, 2.0, hex("#ff9a3c"));
+            g.px1(6.0, 8.0, hex("#fff7d0"));
+            g.px1(1.0, 8.0, hex("#e0561f"));
+            g.px1(10.0, 8.0, hex("#e0561f"));
+        }
+        "cyclone" => {
+            let mut a = 0.0f32;
+            while a < TAU * 1.6 {
+                let r = 1.2 + a * 0.9;
+                g.px1(6.0 + a.cos() * r, 6.0 + a.sin() * r * 0.85, hex("#c8b8a0"));
+                a += 0.28;
+            }
+            g.p(5.0, 5.0, hex("#f0e8d8"), 2, 2);
+        }
+        "flickerstrike" => {
+            g.alpha = 0.45;
+            g.pline(1.0, 9.0, 5.0, 4.0, hex("#b06bff"), 1);
+            g.alpha = 1.0;
+            g.pline(6.0, 10.0, 10.0, 2.0, hex("#e0c8ff"), 1);
+            g.p(9.0, 1.0, hex("#ffffff"), 2, 1);
+            g.px1(3.0, 3.0, hex("#b06bff"));
+            g.px1(2.0, 6.0, hex("#b06bff"));
+        }
+        "splitarrow" => {
+            g.pline(1.0, 6.0, 9.0, 2.0, hex("#a8d86a"), 1);
+            g.pline(1.0, 6.0, 10.0, 6.0, hex("#a8d86a"), 1);
+            g.pline(1.0, 6.0, 9.0, 10.0, hex("#a8d86a"), 1);
+            g.px1(9.0, 2.0, hex("#e8ffd0"));
+            g.px1(10.0, 6.0, hex("#e8ffd0"));
+            g.px1(9.0, 10.0, hex("#e8ffd0"));
+        }
+        "rainofarrows" => {
+            for i in 0..4 {
+                let x = 1.0 + i as f32 * 3.0;
+                g.pline(x, 0.0, x + 1.0, 6.0, hex("#8ac86a"), 1);
+                g.px1(x + 1.0, 6.0, hex("#e8ffd0"));
+            }
+            let mut a = 0.0f32;
+            while a < TAU {
+                g.px1(6.0 + a.cos() * 4.5, 9.5 + a.sin() * 1.8, hex("#4a7a3a"));
+                a += 0.5;
+            }
+        }
+
+        // ---- slams -------------------------------------------------------------
+        "sunder" => {
+            // a fracture running away from the impact, widening
+            g.p(1.0, 4.0, hex("#8a806c"), 2, 2);
+            g.pline(3.0, 5.0, 6.0, 6.0, hex("#e8a86a"), 1);
+            g.pline(6.0, 6.0, 10.0, 4.0, hex("#e8a86a"), 1);
+            g.p(4.0, 8.0, hex("#5a5248"), 2, 2);
+            g.p(8.0, 7.0, hex("#5a5248"), 3, 3);
+            g.px1(9.0, 3.0, hex("#ffd27a"));
+        }
+        "earthshatter" => {
+            // spikes out of the ground
+            for (i, h) in [3.0f32, 6.0, 4.0, 7.0].iter().enumerate() {
+                let x = 1.0 + i as f32 * 3.0;
+                g.pline(x, 10.0, x + 1.0, 10.0 - h, hex("#c89a5a"), 1);
+                g.px1(x + 1.0, 10.0 - h, hex("#e8d0a0"));
+            }
+            g.p(0.0, 10.0, hex("#5a5248"), 12, 2);
+        }
+        "tectonicslam" => {
+            let mut a = -1.1f32;
+            while a < 1.1 {
+                g.px1(2.0 + a.cos() * 8.0, 6.0 + a.sin() * 8.0, hex("#ff9a4a"));
+                g.px1(2.0 + a.cos() * 5.0, 6.0 + a.sin() * 5.0, hex("#e0561f"));
+                a += 0.28;
+            }
+            g.p(1.0, 5.0, hex("#8a806c"), 2, 2);
+            g.px1(7.0, 6.0, hex("#ffd27a"));
+        }
+        "icecrash" => {
+            for r in [5.0f32, 3.4, 1.8] {
+                let mut a = 0.0f32;
+                while a < TAU {
+                    g.px1(6.0 + a.cos() * r, 7.0 + a.sin() * r * 0.55, hex("#7ad8ff"));
+                    a += 0.45;
+                }
+            }
+            g.p(5.0, 0.0, hex("#eafcff"), 2, 4);
+        }
+        "leapslam" => {
+            // an arc coming down into an impact
+            let mut t = 0.0f32;
+            while t <= 1.0 {
+                let x = 1.0 + t * 8.0;
+                let y = 8.0 - (t * PI).sin() * 6.0;
+                g.px1(x, y, hex("#d86a3c"));
+                t += 0.12;
+            }
+            g.p(7.0, 8.0, hex("#8a806c"), 4, 3);
+            g.px1(6.0, 10.0, hex("#ffd27a"));
+            g.px1(11.0, 10.0, hex("#ffd27a"));
+        }
+
+        // ---- cold ----------------------------------------------------------------
+        "freezingpulse" => {
+            let mut a = -0.85f32;
+            while a < 0.85 {
+                g.px1(0.0 + a.cos() * 10.0, 6.0 + a.sin() * 10.0, hex("#a0e8ff"));
+                g.px1(0.0 + a.cos() * 7.0, 6.0 + a.sin() * 7.0, hex("#5ac8f0"));
+                g.px1(0.0 + a.cos() * 4.0, 6.0 + a.sin() * 4.0, hex("#eafcff"));
+                a += 0.17;
+            }
+            g.p(0.0, 5.0, hex("#eafcff"), 2, 2);
+        }
+        "frostbomb" => {
+            g.fill_circle(6.0, 6.0, 4.0, hex("#3a6a8a"));
+            g.fill_circle(6.0, 6.0, 3.0, hex("#6ac8e8"));
+            g.p(5.0, 4.0, hex("#eafcff"), 2, 2);
+            g.px1(1.0, 1.0, hex("#9be8ff"));
+            g.px1(10.0, 1.0, hex("#9be8ff"));
+            g.px1(1.0, 10.0, hex("#9be8ff"));
+            g.px1(10.0, 10.0, hex("#9be8ff"));
+        }
+        "vortex" => {
+            let mut a = 0.0f32;
+            while a < TAU * 1.5 {
+                let r = 5.0 - a * 0.5;
+                if r > 0.5 {
+                    g.px1(6.0 + a.cos() * r, 6.0 + a.sin() * r, hex("#5ab8ff"));
+                }
+                a += 0.3;
+            }
+            g.p(5.0, 5.0, hex("#eafcff"), 2, 2);
+        }
+
+        // ---- lightning ------------------------------------------------------------
+        "spark" => {
+            for (i, sy) in [1.0f32, 5.0, 9.0].iter().enumerate() {
+                let o = i as f32;
+                g.pline(1.0, *sy + 1.0, 4.0 + o, *sy, hex("#fff06a"), 1);
+                g.pline(4.0 + o, *sy, 7.0 + o, *sy + 2.0, hex("#fff06a"), 1);
+                g.px1(7.0 + o, *sy + 2.0, hex("#ffffff"));
+            }
+        }
+        "balllightning" => {
+            g.fill_circle(6.0, 6.0, 4.0, hex("#8a7a1a"));
+            g.fill_circle(6.0, 6.0, 3.0, hex("#e8e66a"));
+            g.fill_circle(6.0, 6.0, 1.0, hex("#fff7d0"));
+            let mut a = 0.0f32;
+            while a < TAU {
+                g.px1(6.0 + a.cos() * 5.4, 6.0 + a.sin() * 5.4, hex("#ffffff"));
+                a += TAU / 6.0;
+            }
+        }
+        "stormcall" => {
+            g.pline(6.0, 0.0, 5.0, 4.0, hex("#ffd24a"), 1);
+            g.pline(5.0, 4.0, 8.0, 4.0, hex("#ffd24a"), 1);
+            g.pline(8.0, 4.0, 5.0, 8.0, hex("#ffd24a"), 1);
+            g.p(5.0, 3.0, hex("#fff7d0"), 2, 2);
+            let mut a = 0.0f32;
+            while a < TAU {
+                g.px1(6.0 + a.cos() * 5.0, 10.0 + a.sin() * 1.6, hex("#8a7a2a"));
+                a += 0.5;
+            }
+        }
+        "discharge" => {
+            for (i, col) in [hex("#ff6a3c"), hex("#8ae8ff"), hex("#ffe66a")]
+                .into_iter()
+                .enumerate()
+            {
+                let r = 5.0 - i as f32 * 1.6;
+                let mut a = i as f32 * 0.4;
+                while a < TAU + i as f32 * 0.4 {
+                    g.px1(6.0 + a.cos() * r, 6.0 + a.sin() * r, col);
+                    a += 0.5;
+                }
+            }
+            g.p(5.0, 5.0, hex("#ffffff"), 2, 2);
+        }
+        "bladefall" => {
+            for (i, x) in [1.0f32, 4.0, 7.0, 10.0].iter().enumerate() {
+                let top = 0.0 + (i % 2) as f32 * 2.0;
+                g.pline(*x, top, *x, top + 6.0, hex("#a0e08a"), 1);
+                g.px1(*x, top + 6.0, hex("#e8ffd0"));
+            }
+            g.p(0.0, 10.0, hex("#4a6a3a"), 12, 1);
+        }
+
+        // ---- auras -----------------------------------------------------------------
+        "heraldofash" => {
+            aura_ring(&mut g, hex("#ff7a3c"));
+            g.p(4.0, 3.0, hex("#e0561f"), 4, 5);
+            g.p(5.0, 2.0, hex("#ff9a3c"), 2, 2);
+            g.px1(6.0, 4.0, hex("#ffd27a"));
+        }
+        "heraldofice" => {
+            aura_ring(&mut g, hex("#8ae8ff"));
+            g.pline(6.0, 2.0, 6.0, 10.0, hex("#5ac8f0"), 1);
+            g.pline(3.0, 4.0, 9.0, 8.0, hex("#5ac8f0"), 1);
+            g.pline(3.0, 8.0, 9.0, 4.0, hex("#5ac8f0"), 1);
+            g.p(5.0, 5.0, hex("#eafcff"), 2, 2);
+        }
+        "heraldofthunder" => {
+            aura_ring(&mut g, hex("#ffe66a"));
+            g.pline(7.0, 2.0, 5.0, 6.0, hex("#ffe66a"), 1);
+            g.pline(5.0, 6.0, 7.0, 6.0, hex("#ffe66a"), 1);
+            g.pline(7.0, 6.0, 4.0, 10.0, hex("#ffe66a"), 1);
+            g.px1(6.0, 5.0, hex("#ffffff"));
+        }
+        "hatred" => {
+            aura_ring(&mut g, hex("#6ad8ff"));
+            drop_shape(&mut g, 6.0, 6.0, hex("#3a8ab8"), hex("#eafcff"));
+        }
+        "anger" => {
+            aura_ring(&mut g, hex("#ff6a3c"));
+            drop_shape(&mut g, 6.0, 6.0, hex("#e0561f"), hex("#ffd27a"));
+        }
+        "wrath" => {
+            aura_ring(&mut g, hex("#ffe66a"));
+            drop_shape(&mut g, 6.0, 6.0, hex("#c8b03c"), hex("#fff7d0"));
+        }
+        "determination" => {
+            aura_ring(&mut g, hex("#c8c0a8"));
+            // a shield
+            g.p(4.0, 2.0, hex("#8a929e"), 5, 5);
+            g.p(5.0, 7.0, hex("#8a929e"), 3, 1);
+            g.px1(6.0, 8.0, hex("#8a929e"));
+            g.p(5.0, 3.0, hex("#c8d2dd"), 1, 4);
+        }
+        "grace" => {
+            aura_ring(&mut g, hex("#6ada78"));
+            // a feather
+            g.pline(4.0, 9.0, 8.0, 3.0, hex("#4a8a50"), 1);
+            g.pline(5.0, 7.0, 8.0, 6.0, hex("#8adc98"), 1);
+            g.pline(6.0, 5.0, 9.0, 4.0, hex("#8adc98"), 1);
+        }
+        "discipline" => {
+            aura_ring(&mut g, hex("#6aa8ff"));
+            g.stroke_ellipse(6.0, 6.0, 3.5, 3.5, 1.0, hex("#6aa8ff"));
+            g.stroke_ellipse(6.0, 6.0, 2.0, 2.0, 1.0, hex("#c8e0ff"));
+            g.px1(6.0, 6.0, hex("#ffffff"));
+        }
+        "haste" => {
+            aura_ring(&mut g, hex("#a0e8c8"));
+            g.pline(2.0, 4.0, 8.0, 4.0, hex("#a0e8c8"), 1);
+            g.pline(3.0, 6.0, 9.0, 6.0, hex("#d0f8e8"), 1);
+            g.pline(2.0, 8.0, 8.0, 8.0, hex("#a0e8c8"), 1);
+        }
+        "clarity" => {
+            aura_ring(&mut g, hex("#8ac8ff"));
+            drop_shape(&mut g, 6.0, 6.0, hex("#3a6ac8"), hex("#c8e0ff"));
+        }
+        "vitality" => {
+            aura_ring(&mut g, hex("#e05a5a"));
+            drop_shape(&mut g, 6.0, 6.0, hex("#a02828"), hex("#ff9a9a"));
+        }
+        "precision" => {
+            aura_ring(&mut g, hex("#e8e0c8"));
+            g.stroke_ellipse(6.0, 6.0, 3.0, 3.0, 1.0, hex("#e8e0c8"));
+            g.pline(6.0, 1.0, 6.0, 3.0, hex("#e8e0c8"), 1);
+            g.pline(6.0, 9.0, 6.0, 11.0, hex("#e8e0c8"), 1);
+            g.pline(1.0, 6.0, 3.0, 6.0, hex("#e8e0c8"), 1);
+            g.pline(9.0, 6.0, 11.0, 6.0, hex("#e8e0c8"), 1);
+            g.px1(6.0, 6.0, hex("#ffffff"));
+        }
+        "malevolence" => {
+            aura_ring(&mut g, hex("#c86bff"));
+            g.fill_circle(6.0, 6.0, 3.0, hex("#5a2a7a"));
+            g.fill_circle(6.0, 6.0, 2.0, hex("#c86bff"));
+            g.px1(5.0, 5.0, hex("#f0d8ff"));
+            g.px1(7.0, 7.0, hex("#f0d8ff"));
+        }
+        "purityofelements" => {
+            aura_ring(&mut g, hex("#c8b98a"));
+            g.p(4.0, 3.0, hex("#e0561f"), 2, 2);
+            g.p(6.0, 3.0, hex("#5ac8f0"), 2, 2);
+            g.p(5.0, 6.0, hex("#ffe66a"), 2, 2);
+            g.px1(5.0, 9.0, hex("#c8b98a"));
+            g.px1(6.0, 9.0, hex("#c8b98a"));
+        }
+        "zealotry" => {
+            aura_ring(&mut g, hex("#e8d8ff"));
+            g.pline(6.0, 1.0, 6.0, 10.0, hex("#e8d8ff"), 1);
+            g.pline(3.0, 4.0, 9.0, 4.0, hex("#e8d8ff"), 1);
+            g.px1(6.0, 2.0, hex("#ffffff"));
+        }
+        "righteousfire" => {
+            aura_ring(&mut g, hex("#ff9a2a"));
+            g.p(4.0, 4.0, hex("#e0561f"), 4, 5);
+            g.p(5.0, 2.0, hex("#ff9a3c"), 2, 3);
+            g.p(5.0, 6.0, hex("#ffd27a"), 2, 2);
+            g.px1(6.0, 3.0, hex("#fff7d0"));
         }
         _ => {}
     }
@@ -2820,28 +3246,16 @@ impl Sheets {
         fx.insert(fx_key(FxKind::Flame), bake_flame());
 
         let mut proj = HashMap::new();
-        for k in [
-            ProjKind::Fireball,
-            ProjKind::Frostbolt,
-            ProjKind::Knife,
-            ProjKind::Arrow,
-            ProjKind::Bolt,
-            ProjKind::Cultbolt,
-        ] {
+        for k in PROJ_KINDS {
             proj.insert(proj_key(k), bake_projectile(k));
         }
 
-        let icon_ids = [
-            "strike",
-            "fireball",
-            "frostbolt",
-            "icenova",
-            "arc",
-            "groundslam",
-            "knives",
-            "firestorm",
-            "bladevortex",
-        ];
+        // one icon per gem in the library, active and aura alike
+        let icon_ids: Vec<&'static str> = crate::skills::gems()
+            .iter()
+            .map(|g| g.key)
+            .chain(crate::skills::AURA_ORDER.iter().map(|a| crate::skills::aura(*a).key))
+            .collect();
 
         let mut sheets = Sheets {
             zombie: bake_actor(&actor_def(ActorKind::Zombie)),

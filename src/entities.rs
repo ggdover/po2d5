@@ -3,24 +3,27 @@
 // ---------------------------------------------------------------------------
 
 use crate::items::*;
+use crate::passives::tree;
 use crate::sfx::SfxId;
 use crate::skills::*;
 use crate::sprites::{ActorKind, AnimId, DecalKind, FxKind, Sheets};
 use crate::state::*;
+use crate::stats::{compute_stats, evade_chance, mitigate};
 use crate::util::*;
-use crate::world::{blocked, try_move, MAP_H, MAP_W};
+use crate::world::{blocked, try_move};
 
 pub struct SlotKey {
     pub label: &'static str,
 }
 
+/// R belongs to the inventory now, so the gem slots use C instead.
 pub const SLOT_KEYS: [SlotKey; 9] = [
     SlotKey { label: "LMB" },
     SlotKey { label: "RMB" },
     SlotKey { label: "Q" },
     SlotKey { label: "E" },
-    SlotKey { label: "R" },
     SlotKey { label: "F" },
+    SlotKey { label: "C" },
     SlotKey { label: "1" },
     SlotKey { label: "2" },
     SlotKey { label: "3" },
@@ -32,8 +35,9 @@ pub fn xp_for(l: u32) -> f32 {
 
 pub fn new_player() -> Player {
     let mut p = Player {
-        x: MAP_W as f32 / 2.0,
-        y: MAP_H as f32 / 2.0,
+        x: 36.0,
+        y: 36.0,
+        z: 0.0,
         r: 0.35,
         hp_base: 110.0,
         hp_max: 110.0,
@@ -41,6 +45,9 @@ pub fn new_player() -> Player {
         mana_base: 70.0,
         mana_max: 70.0,
         mana: 70.0,
+        es: 0.0,
+        es_max: 0.0,
+        es_wait: 0.0,
         level: 1,
         xp: 0.0,
         speed_base: 4.3,
@@ -74,40 +81,59 @@ pub fn new_player() -> Player {
         ],
         gems: [0; NGEMS],
         cds: [0.0; NGEMS],
+        aura_slots: [None; 5],
+        aura_gems: [0; NAURAS],
+        auras: [false; NAURAS],
+        herald_cd: 0.0,
+        infernal: 0.0,
+        rf_tick: 0.0,
         bv: None,
+        cyc: None,
+        leap: None,
         trail: Vec::new(),
         run_t: 0.0,
         eq: Equipment::starter(),
         eq_mods: Mods::default(),
+        stats: Default::default(),
+        allocated: tree().fresh_allocation(),
+        points: 0,
+        bag: Vec::new(),
         ammo: 0,
         reload_t: 0.0,
         pickup_cd: 0.0,
     };
     p.gems[gem_index(GemId::Strike)] = 1;
-    recalc_eq(&mut p);
+    recalc_player(&mut p);
+    p.hp = p.hp_max;
+    p.mana = p.mana_max;
+    p.es = p.es_max;
     p
 }
 
-/// gear bonuses fold into one multiplier set the rest of the game reads
-pub fn recalc_eq(p: &mut Player) {
-    let m = fold_mods(&p.eq);
-    p.eq_mods = m;
-    let ratio = if p.hp_max > 0.0 {
+/// Gear, passives and auras fold into one stat block the rest of the game
+/// reads. Anything that changes any of the three has to call this.
+pub fn recalc_player(p: &mut Player) {
+    p.eq_mods = fold_mods(&p.eq);
+    let s = compute_stats(p);
+    let hp_ratio = if p.hp_max > 0.0 {
         clamp(p.hp / p.hp_max, 0.0, 1.0)
     } else {
         1.0
     };
-    p.hp_max = (p.hp_base + m.life).round();
-    p.mana_max = (p.mana_base + m.mana).round();
-    p.hp = (p.hp_max * ratio).round().max(1.0);
+    p.hp_max = s.life.max(1.0);
+    p.mana_max = s.mana_unreserved;
+    p.es_max = s.es;
+    p.hp = (p.hp_max * hp_ratio).round().max(1.0);
     p.mana = p.mana.min(p.mana_max);
-    p.speed = p.speed_base * m.speed;
+    p.es = p.es.min(p.es_max);
+    p.speed = p.speed_base * s.move_speed;
+    p.stats = s;
     let w = item(p.eq.weapon);
     p.ammo = w.ammo;
     p.reload_t = 0.0;
 }
 
-/// returns the item that came off, so the caller can drop it back on the ground
+/// returns the item that came off, so the caller can put it back in the bag
 pub fn equip_item(p: &mut Player, id: ItemId) -> Option<ItemId> {
     let slot = item(id).slot;
     let prev = p.eq.get(slot);
@@ -115,7 +141,7 @@ pub fn equip_item(p: &mut Player, id: ItemId) -> Option<ItemId> {
         return None;
     }
     p.eq.set(slot, id);
-    recalc_eq(p);
+    recalc_player(p);
     Some(prev)
 }
 
@@ -124,7 +150,7 @@ pub fn weapon_of(p: &Player) -> &'static Item {
 }
 
 pub fn roll_item(game: &mut Game) -> ItemId {
-    let lv = game.player.level as f32;
+    let lv = game.player.level as f32 + game.level.as_ref().map(|l| l.tier).unwrap_or(0) as f32;
     let r = game.rng.f();
     let tier = if r < 0.08 + lv * 0.015 {
         2
@@ -145,15 +171,31 @@ pub fn roll_item(game: &mut Game) -> ItemId {
         .copied()
         .filter(|id| item(*id).tier == tier)
         .collect();
-    let use_pool = if filtered.is_empty() {
-        &pool
-    } else {
-        &filtered
-    };
+    let use_pool = if filtered.is_empty() { &pool } else { &filtered };
     *game.rng.pick(use_pool)
 }
 
-pub fn add_gem(game: &mut Game, id: GemId) {
+// --- picking things up -------------------------------------------------------
+
+/// A gear piece goes into the pack. Returns false when there is no room, so the
+/// caller can leave it lying on the ground.
+pub fn take_item(game: &mut Game, id: ItemId) -> bool {
+    if game.player.bag_full() {
+        game.msg("YOUR PACK IS FULL", hex("#c22a2a"));
+        return false;
+    }
+    game.player.bag.push(Carried::Item(id));
+    game.sfx(SfxId::Pickup);
+    let it = item(id);
+    game.msg(format!("PICKED UP: {}", it.name), TIER_COL[it.tier]);
+    let (px, py) = (game.player.x, game.player.y);
+    game.add_text(px, py, it.name, TIER_COL[it.tier], false);
+    true
+}
+
+/// A skill gem. One you already own simply gets stronger; a new one goes into
+/// the pack for you to socket in the inventory.
+pub fn add_gem(game: &mut Game, id: GemId) -> bool {
     let gi = gem_index(id);
     let def = gem(id);
     if game.player.gems[gi] > 0 {
@@ -165,24 +207,45 @@ pub fn add_gem(game: &mut Game, id: GemId) {
             }
         }
         game.msg(format!("{} RISES TO LEVEL {}", def.name, lvl), def.color);
-    } else {
-        game.player.gems[gi] = 1;
-        let mut placed: i32 = -1;
-        for i in 1..game.player.slots.len() {
-            if game.player.slots[i].is_none() {
-                game.player.slots[i] = Some(Slot { id, lvl: 1 });
-                placed = i as i32;
-                break;
-            }
-        }
-        let suffix = if placed >= 0 {
-            format!(" ({})", SLOT_KEYS[placed as usize].label)
-        } else {
-            String::new()
-        };
-        game.msg(format!("GEM ACQUIRED: {}{}", def.name, suffix), def.color);
+        game.sfx(SfxId::Gem);
+        return true;
     }
+    if game.player.bag_full() {
+        game.msg("YOUR PACK IS FULL", hex("#c22a2a"));
+        return false;
+    }
+    game.player.bag.push(Carried::Gem(id));
+    game.msg(
+        format!("GEM ACQUIRED: {} - SOCKET IT WITH R", def.name),
+        def.color,
+    );
     game.sfx(SfxId::Gem);
+    true
+}
+
+/// An aura gem. Same deal, but it goes into an aura socket instead.
+pub fn add_aura_gem(game: &mut Game, id: AuraId) -> bool {
+    let ai = aura_index(id);
+    let def = aura(id);
+    if game.player.aura_gems[ai] > 0 {
+        game.player.aura_gems[ai] += 1;
+        let lvl = game.player.aura_gems[ai];
+        game.msg(format!("{} RISES TO LEVEL {}", def.name, lvl), def.color);
+        game.sfx(SfxId::Gem);
+        recalc_player(&mut game.player);
+        return true;
+    }
+    if game.player.bag_full() {
+        game.msg("YOUR PACK IS FULL", hex("#c22a2a"));
+        return false;
+    }
+    game.player.bag.push(Carried::Aura(id));
+    game.msg(
+        format!("AURA GEM ACQUIRED: {} - SOCKET IT WITH R", def.name),
+        def.color,
+    );
+    game.sfx(SfxId::Gem);
+    true
 }
 
 pub fn grant_xp(game: &mut Game, n: f32) {
@@ -192,12 +255,15 @@ pub fn grant_xp(game: &mut Game, n: f32) {
         game.player.level += 1;
         game.player.hp_base += 14.0;
         game.player.mana_base += 7.0;
-        recalc_eq(&mut game.player);
+        game.player.points += 1;
+        game.leveled = true;
+        recalc_player(&mut game.player);
         game.player.hp = game.player.hp_max;
         game.player.mana = game.player.mana_max;
         game.sfx(SfxId::LevelUp);
         let lvl = game.player.level;
         game.msg(format!("YOU ARE NOW LEVEL {}", lvl), hex("#ffd24a"));
+        game.msg("A PASSIVE POINT TO SPEND", hex("#c8a05a"));
         let (px, py) = (game.player.x, game.player.y);
         game.effects.push(Effect::LevelUp {
             x: px,
@@ -209,16 +275,34 @@ pub fn grant_xp(game: &mut Game, n: f32) {
     }
 }
 
-pub fn damage_player(game: &mut Game, dmg: f32) {
+/// Everything that hurts the exile comes through here: evasion rolls first,
+/// then armour and resistance blunt it, then energy shield takes what is left
+/// before flesh does.
+pub fn damage_player(game: &mut Game, raw: f32) {
     if game.player.iframes > 0.0 || game.player.hp <= 0.0 {
         return;
     }
-    game.player.hp -= dmg;
+    let (px, py) = (game.player.x, game.player.y);
+    let ev = evade_chance(&game.player.stats, game.player.level);
+    if game.rng.chance(ev) {
+        game.player.iframes = 0.12;
+        game.add_text(px, py, "EVADED", hex("#6ada78"), false);
+        return;
+    }
+    let dmg = mitigate(&game.player.stats, raw).max(1.0);
     game.player.iframes = 0.45;
     game.player.hurt_t = 0.4;
+    game.player.es_wait = 3.0;
+    let mut left = dmg;
+    if game.player.es > 0.0 {
+        let absorbed = game.player.es.min(left);
+        game.player.es -= absorbed;
+        left -= absorbed;
+        game.add_text(px, py, format!("-{}", absorbed as i32), hex("#6aa8ff"), false);
+    }
+    game.player.hp -= left;
     game.sfx(SfxId::Hurt);
     game.shake(3.0);
-    let (px, py) = (game.player.x, game.player.y);
     game.add_fx(FxKind::Blood, px, py, 12.0);
     if game.player.hp <= 0.0 {
         game.player.hp = 0.0;
@@ -226,6 +310,15 @@ pub fn damage_player(game: &mut Game, dmg: f32) {
         game.add_decal(DecalKind::Blood, px, py, 60.0);
         game.state = GameState::Dead;
     }
+}
+
+/// Righteous Fire and the like burn straight through defences.
+pub fn degen_player(game: &mut Game, dmg: f32) {
+    if game.player.hp <= 0.0 {
+        return;
+    }
+    // it will bring you low but it will not be the thing that kills you
+    game.player.hp = (game.player.hp - dmg).max(1.0);
 }
 
 // ---------------------------------------------------------------------------
@@ -333,13 +426,16 @@ const RARE_SUF: [&str; 10] = [
     "THE WRETCHED",
 ];
 
-fn monster_hp_scale(game: &Game) -> f32 {
-    1.0 + 0.16 * (game.player.level as f32 - 1.0)
+/// How much tougher this map's monsters are than the starting moor's: the
+/// exile's own level, plus the tier of the node they picked off the atlas.
+pub fn monster_scale(game: &Game) -> f32 {
+    let tier = game.level.as_ref().map(|l| l.tier).unwrap_or(1) as f32;
+    1.0 + 0.16 * (game.player.level as f32 - 1.0) + 0.30 * (tier - 1.0)
 }
 
 pub fn spawn_monster(game: &mut Game, kind: MonsterKind, x: f32, y: f32, rare: bool) {
     let def = mdef(kind);
-    let scale_hp = monster_hp_scale(game);
+    let scale_hp = monster_scale(game);
     let spd = def.spd * game.rng.range(0.9, 1.1);
     let name = if rare {
         Some(format!(
@@ -363,6 +459,8 @@ pub fn spawn_monster(game: &mut Game, kind: MonsterKind, x: f32, y: f32, rare: b
     let wander_a = game.rng.range(0.0, TAU);
     let wander_t = game.rng.range(1.0, 3.0);
     let hp = (def.hp * scale_hp * if rare { 4.5 } else { 1.0 }).round();
+    let tier = game.level.as_ref().map(|l| l.tier).unwrap_or(1) as f32;
+    let dmg = def.dmg * (1.0 + 0.14 * (tier - 1.0)) * if rare { 1.6 } else { 1.0 };
     let id = game.next_monster_id;
     game.next_monster_id += 1;
     game.monsters.push(Monster {
@@ -373,7 +471,7 @@ pub fn spawn_monster(game: &mut Game, kind: MonsterKind, x: f32, y: f32, rare: b
         r: def.size,
         hp,
         hp_max: hp,
-        dmg: def.dmg * if rare { 1.6 } else { 1.0 },
+        dmg,
         spd,
         size: def.size * if rare { 1.35 } else { 1.0 },
         scale: if rare { 1.35 } else { 1.0 },
@@ -404,9 +502,9 @@ pub fn spawn_monster(game: &mut Game, kind: MonsterKind, x: f32, y: f32, rare: b
 }
 
 pub fn spawn_pack(game: &mut Game, cx: f32, cy: f32, deep: bool) {
-    let kind = *game
-        .rng
-        .pick(&["zombies", "skeletons", "archers", "cultist", "bloaters"]);
+    // which things live here is the biome's business
+    let pool = crate::atlas::biome(game.world.biome).packs;
+    let kind = *game.rng.pick(pool);
     let mut list: Vec<MonsterKind> = Vec::new();
     match kind {
         "zombies" => {
@@ -446,7 +544,9 @@ pub fn spawn_pack(game: &mut Game, cx: f32, cy: f32, deep: bool) {
             }
         }
     }
-    let rare_idx = if game.rng.chance(if deep { 0.22 } else { 0.12 }) {
+    let tier = game.level.as_ref().map(|l| l.tier).unwrap_or(1) as f32;
+    let rare_p = if deep { 0.22 } else { 0.12 } + 0.02 * (tier - 1.0);
+    let rare_idx = if game.rng.chance(rare_p) {
         game.rng.randi(0, list.len() as i32 - 1)
     } else {
         -1
@@ -474,13 +574,20 @@ pub fn kill_monster(game: &mut Game, mi: usize) {
     }
     game.monsters[mi].dying = 0.0;
     game.kills += 1;
+    if let Some(l) = game.level.as_mut() {
+        l.kills += 1;
+    }
     game.sfx(SfxId::MDie);
     let (mx, my, kind, rare, dmg) = {
         let m = &game.monsters[mi];
         (m.x, m.y, m.kind, m.rare, m.dmg)
     };
     let def = mdef(kind);
-    grant_xp(game, def.xp * if rare { 5.0 } else { 1.0 });
+    let tier = game.level.as_ref().map(|l| l.tier).unwrap_or(1) as f32;
+    grant_xp(
+        game,
+        def.xp * (1.0 + 0.25 * (tier - 1.0)) * if rare { 5.0 } else { 1.0 },
+    );
     game.add_decal(DecalKind::Blood, mx, my, 45.0);
     for _ in 0..7 {
         let vx = game.rng.range(-2.0, 2.0);
@@ -512,6 +619,15 @@ pub fn kill_monster(game: &mut Game, mi: usize) {
         }
         aoe_monsters(game, mx, my, 1.5, 14.0, HitOpts::default());
     }
+
+    // --- what the heralds do with a corpse ---
+    herald_on_kill(game, mx, my);
+    // infernal blow leaves the corpse packed with fire for a few seconds
+    if game.player.infernal > 0.0 {
+        let d = 26.0 * game.player.stats.fire * (1.0 + 0.07 * (game.player.level as f32 - 1.0));
+        fireball_boom(game, mx, my, d, 1.8);
+    }
+
     drop_loot(game, mi);
     if rare {
         let (name, col) = {
@@ -519,6 +635,31 @@ pub fn kill_monster(game: &mut Game, mi: usize) {
             (m.name.clone().unwrap_or_default(), m.rare_col)
         };
         game.msg(format!("{} HAS BEEN SLAIN", name), col);
+    }
+}
+
+/// Herald of Ash sets the corpse alight; Herald of Ice shatters it.
+fn herald_on_kill(game: &mut Game, x: f32, y: f32) {
+    let base = 1.0 + 0.07 * (game.player.level as f32 - 1.0);
+    let ash = aura_index(AuraId::HeraldOfAsh);
+    if game.player.auras[ash] {
+        let lv = game.player.aura_gems[ash].max(1) as f32;
+        let dmg = 14.0
+            * (1.0 + 0.14 * (lv - 1.0))
+            * base
+            * game.player.stats.fire
+            * game.player.stats.aura_effect;
+        game.add_timer(0.05, TimerEvent::HeraldBurst { x, y, dmg, cold: false });
+    }
+    let ice = aura_index(AuraId::HeraldOfIce);
+    if game.player.auras[ice] {
+        let lv = game.player.aura_gems[ice].max(1) as f32;
+        let dmg = 12.0
+            * (1.0 + 0.14 * (lv - 1.0))
+            * base
+            * game.player.stats.cold
+            * game.player.stats.aura_effect;
+        game.add_timer(0.05, TimerEvent::HeraldBurst { x, y, dmg, cold: true });
     }
 }
 
@@ -589,6 +730,29 @@ pub fn drop_item(game: &mut Game, x: f32, y: f32, id: ItemId) -> usize {
 }
 
 pub fn drop_gem(game: &mut Game, x: f32, y: f32) {
+    // one drop in four is an aura gem, so builds get their reservations too
+    if game.rng.chance(0.25) {
+        let mut weighted: Vec<AuraId> = Vec::new();
+        for id in AURA_ORDER {
+            let w = if game.player.aura_gems[aura_index(id)] > 0 {
+                1
+            } else {
+                3
+            };
+            for _ in 0..w {
+                weighted.push(id);
+            }
+        }
+        let id = *game.rng.pick(&weighted);
+        game.drops.push(Drop {
+            kind: DropKind::Aura(id),
+            x,
+            y,
+            t: 0.0,
+            grace: 0.0,
+        });
+        return;
+    }
     // weight unowned gems 3x so builds diversify, like finding new tech
     let mut weighted: Vec<GemId> = Vec::new();
     for id in gem_drop_pool() {

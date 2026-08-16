@@ -4,16 +4,20 @@
 // decals and queued sound effects.
 // ---------------------------------------------------------------------------
 
+use crate::atlas::{Atlas, Level};
 use crate::items::*;
 use crate::sfx::SfxId;
-use crate::skills::{GemId, NGEMS};
+use crate::skills::{AuraId, GemId, NAURAS, NGEMS};
 use crate::sprites::{ActorKind, AnimId, DecalKind, FxKind};
+use crate::stats::Stats;
 use crate::util::*;
 use crate::world::World;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum GameState {
     Title,
+    /// the atlas: picking which map to run next
+    Atlas,
     Play,
     Dead,
 }
@@ -41,8 +45,74 @@ pub struct FloatText {
 
 /// Deferred work the JS scheduled with `addTimer(delay, closure)`.
 pub enum TimerEvent {
-    FirestormMeteor { x: f32, y: f32, lvl: u32 },
-    MeteorImpact { x: f32, y: f32, lvl: u32 },
+    FirestormMeteor {
+        x: f32,
+        y: f32,
+        dmg: f32,
+        ignite: f32,
+    },
+    MeteorImpact {
+        x: f32,
+        y: f32,
+        dmg: f32,
+        ignite: f32,
+    },
+    /// sunder's fracture, one step further out each time
+    SunderStep {
+        x: f32,
+        y: f32,
+        ang: f32,
+        dmg: f32,
+        step: u32,
+    },
+    /// earthshatter: one spike of rock coming out of the ground
+    EarthSpike {
+        x: f32,
+        y: f32,
+        dmg: f32,
+    },
+    /// tectonic slam: one burst along a fissure
+    FissureBurst {
+        x: f32,
+        y: f32,
+        dmg: f32,
+    },
+    /// ice crash: one of the three rings
+    IceRing {
+        x: f32,
+        y: f32,
+        dmg: f32,
+        r: f32,
+    },
+    StormStrike {
+        x: f32,
+        y: f32,
+        dmg: f32,
+    },
+    FrostBomb {
+        x: f32,
+        y: f32,
+        dmg: f32,
+    },
+    BladeWave {
+        x: f32,
+        y: f32,
+        ang: f32,
+        dmg: f32,
+        wave: u32,
+    },
+    ArrowLand {
+        x: f32,
+        y: f32,
+        dmg: f32,
+    },
+    /// herald of ash / herald of ice going off on a corpse
+    HeraldBurst {
+        x: f32,
+        y: f32,
+        dmg: f32,
+        cold: bool,
+    },
 }
 
 pub struct Timer {
@@ -80,10 +150,21 @@ pub struct Decal {
     pub ttl: f32,
 }
 
+/// A patch of ground a skill left behind — chilled ground, for now.
+pub struct GroundArea {
+    pub x: f32,
+    pub y: f32,
+    pub r: f32,
+    pub ttl: f32,
+    pub chill: f32,
+    pub col: Rgba,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum DropKind {
     Item(ItemId),
     Gem(GemId),
+    Aura(AuraId),
     HpOrb,
     MpOrb,
 }
@@ -123,6 +204,52 @@ pub enum Effect {
         t: f32,
         ttl: f32,
     },
+    /// an expanding ring on the ground — every slam throws one
+    Shockwave {
+        x: f32,
+        y: f32,
+        t: f32,
+        ttl: f32,
+        r0: f32,
+        r1: f32,
+        col: Rgba,
+    },
+    /// something coming up out of the ground: rock, blade
+    Spike {
+        x: f32,
+        y: f32,
+        t: f32,
+        ttl: f32,
+        h: f32,
+        col: Rgba,
+    },
+    /// a crack running away from the slam point
+    Fissure {
+        x: f32,
+        y: f32,
+        ang: f32,
+        len: f32,
+        t: f32,
+        ttl: f32,
+        col: Rgba,
+    },
+    /// a column of lightning coming down out of the sky
+    Bolt {
+        x: f32,
+        y: f32,
+        t: f32,
+        ttl: f32,
+        col: Rgba,
+    },
+    /// a marker on the ground for something about to land there
+    Ring {
+        x: f32,
+        y: f32,
+        t: f32,
+        ttl: f32,
+        r: f32,
+        col: Rgba,
+    },
 }
 
 pub struct Projectile {
@@ -139,9 +266,18 @@ pub struct Projectile {
     pub kind: ProjKind,
     pub light: Option<Rgba>,
     pub chill: f32,
+    pub shock: f32,
+    pub ignite: f32,
     pub hit_fx: Option<FxKind>,
     /// fireball's explosion on hit/expiry: (damage, radius)
     pub boom: Option<(f32, f32)>,
+    /// radians per second of random heading wobble — spark
+    pub erratic: f32,
+    /// (period, radius) for an orb that pulses instead of colliding
+    pub pulse: Option<(f32, f32)>,
+    pub pulse_at: f32,
+    /// fraction of the damage left at the end of its flight — freezing pulse
+    pub falloff: f32,
     pub hit_set: Vec<u32>,
 }
 
@@ -234,15 +370,45 @@ pub struct Bv {
     pub ang: f32,
 }
 
+/// Cyclone: the exile is spinning, moving faster and cutting everything near.
+pub struct Cyc {
+    pub until: f32,
+    pub lvl: u32,
+    pub tick_at: f32,
+}
+
+/// Leap Slam / Flicker Strike: an arc through the air that lands in a slam.
+pub struct Leap {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub t: f32,
+    pub dur: f32,
+    pub lvl: u32,
+}
+
 pub struct TrailPt {
     pub x: f32,
     pub y: f32,
     pub ttl: f32,
 }
 
+/// One thing sitting in the backpack.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Carried {
+    Item(ItemId),
+    Gem(GemId),
+    Aura(AuraId),
+}
+
+pub const BAG_SLOTS: usize = 40;
+
 pub struct Player {
     pub x: f32,
     pub y: f32,
+    /// height off the ground — only a leap ever lifts it
+    pub z: f32,
     pub r: f32,
     pub hp_base: f32,
     pub hp_max: f32,
@@ -250,6 +416,11 @@ pub struct Player {
     pub mana_base: f32,
     pub mana_max: f32,
     pub mana: f32,
+    /// energy shield: soaks damage before life, and comes back on its own
+    pub es: f32,
+    pub es_max: f32,
+    /// seconds since the last hit — energy shield only recharges after a pause
+    pub es_wait: f32,
     pub level: u32,
     pub xp: f32,
     pub speed_base: f32,
@@ -270,14 +441,37 @@ pub struct Player {
     pub slots: [Option<Slot>; 9],
     pub gems: [u32; NGEMS],
     pub cds: [f32; NGEMS],
+    /// aura gems socketed, and whether each is currently running
+    pub aura_slots: [Option<AuraId>; 5],
+    pub aura_gems: [u32; NAURAS],
+    pub auras: [bool; NAURAS],
+    /// shared cooldown on the herald-of-thunder follow-up
+    pub herald_cd: f32,
+    /// seconds left of infernal blow priming corpses to detonate
+    pub infernal: f32,
+    /// righteous fire's burn tick
+    pub rf_tick: f32,
     pub bv: Option<Bv>,
+    pub cyc: Option<Cyc>,
+    pub leap: Option<Leap>,
     pub trail: Vec<TrailPt>,
     pub run_t: f32,
     pub eq: Equipment,
     pub eq_mods: Mods,
+    pub stats: Stats,
+    /// the passive tree, one bool per node
+    pub allocated: Vec<bool>,
+    pub points: u32,
+    pub bag: Vec<Carried>,
     pub ammo: i32,
     pub reload_t: f32,
     pub pickup_cd: f32,
+}
+
+impl Player {
+    pub fn bag_full(&self) -> bool {
+        self.bag.len() >= BAG_SLOTS
+    }
 }
 
 // --- the world-state bag ----------------------------------------------------
@@ -289,6 +483,7 @@ pub struct Game {
     pub projectiles: Vec<Projectile>,
     pub effects: Vec<Effect>,
     pub decals: Vec<Decal>,
+    pub ground: Vec<GroundArea>,
     pub texts: Vec<FloatText>,
     pub drops: Vec<Drop>,
     pub particles: Vec<Particle>,
@@ -299,6 +494,9 @@ pub struct Game {
     pub msgs: Vec<Msg>,
     pub player: Player,
     pub world: World,
+    /// the atlas of maps, and the one being run right now
+    pub atlas: Atlas,
+    pub level: Option<Level>,
     pub next_wave: f32,
     pub shx: f32,
     pub shy: f32,
@@ -311,6 +509,12 @@ pub struct Game {
     /// effects the sim asked for; drained by the Bevy audio system each frame
     pub sfx_queue: Vec<SfxId>,
     pub muted: bool,
+    /// set when the escape menu's "exit game" is clicked
+    pub quit: bool,
+    /// the map most recently cleared, announced once back on the atlas
+    pub cleared: Option<String>,
+    /// set on a level-up so the passive tree opens itself, then cleared
+    pub leveled: bool,
 }
 
 impl Game {

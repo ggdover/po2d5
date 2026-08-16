@@ -5,6 +5,10 @@ in sharp Hyper Light Drifter–style pixel art. Everything — characters,
 animations, effects, tiles, props, UI, and every sound — is generated
 procedurally at load time. No art assets, no audio files.
 
+An atlas of twenty-six maps across eight biomes, thirty-two active skill gems,
+seventeen aura gems, a ninety-node passive tree, and a character sheet that will
+tell you exactly what all of it added up to.
+
 Written in Rust on the [Bevy](https://bevyengine.org) engine. The original
 vanilla-JS/canvas build is kept in `js/` + `index.html` as the reference the
 port is measured against (see **Parity** below).
@@ -17,23 +21,107 @@ cargo run --release
 
 ## Controls
 
-| Input            | Action                          |
-|------------------|---------------------------------|
-| `W A S D`        | Move                            |
-| Mouse            | Aim                             |
-| `LMB`            | Attack with the equipped weapon |
-| `RMB Q E R F 1 2 3` | Skill gem slots              |
-| `Space`          | Dash (brief invulnerability)    |
-| Walk over gear   | Equip it (the old piece drops)  |
-| `G`              | Gear test menu (`Esc` closes)   |
-| `M`              | Mute                            |
-| `Enter`          | Resurrect after death           |
+| Input               | Action                                          |
+|---------------------|-------------------------------------------------|
+| `W A S D`           | Move (and pan the passive tree)                 |
+| Mouse               | Aim                                             |
+| `LMB`               | Attack with the equipped weapon                 |
+| `RMB Q E F C 1 2 3` | Skill gem slots                                 |
+| `Space`             | Dash (brief invulnerability)                    |
+| Walk over loot      | Pick it up into your pack                       |
+| `R`                 | Inventory — what you wear, socket and carry     |
+| `G`                 | The library — every item, skill gem and aura gem |
+| `T`                 | Passive skill tree                              |
+| `P`                 | Character sheet (a strip down the right edge)   |
+| `Esc`               | Menu, or close whatever panel is open           |
+| `M`                 | Mute                                            |
+| `Enter`             | Return to the atlas after death                 |
+
+## The atlas
+
+You do not play one map. You play the **atlas**: twenty-six nodes scattered over
+a dead landscape, joined by roads. Click any node to drop into the map behind
+it. Every node has a **biome**, a **tier** and a **quota** — kill the quota and
+a portal tears open where you are standing. Step through it and you are back on
+the atlas with that node struck through as cleared.
+
+Difficulty rises with distance from where you started: the node in the middle is
+tier 1, the ones at the rim are tier 8, and a node's tier scales monster life,
+monster damage, experience and how often a rare shows up.
+
+A node is a **place**, not a re-roll: each one carries its own seed, so walking
+back into a map you have been in before finds the same ground.
+
+`Esc` while in a map offers **abandon map**, which takes you back to the atlas
+without clearing the node. Dying does the same thing — you keep the character,
+the level and everything in your pack.
+
+### Biomes
+
+Eight of them, and they are not reskins: the biome decides how big the ground
+is, what the light falling on it looks like, how thick the trees and clutter
+are, and which packs live there.
+
+| Biome | What it is |
+|-------|------------|
+| Ashen Moor | Open ground under a dead sky. Graves and broken pillars. |
+| Sunken Crypt | Small, dark and crowded with the dead. |
+| Rotting Grove | Trees that died standing. Thick cover, and things behind it. |
+| Cinder Wastes | The biggest maps, burnt flat, nowhere to hide. |
+| Hollow Cavern | A warren of stone — narrow and a bad place to be surrounded. |
+| Vaal Ruins | Cultists among pillars older than the empire. |
+| Drowned Marsh | Waterlogged, mossy, watched from the reeds. |
+| Ashfall Peak | High, cold, open to the ash. |
+
+## Inventory
+
+`R` opens the pack. On the left is everything you are wearing or have socketed —
+helmet, body armour, weapon, nine skill gems and five aura gems. On the right is
+the pack: forty slots holding every piece of gear and every gem you have picked
+up.
+
+- **Click** something in the pack to put it on: gear goes to its slot, a skill
+  gem to the first free socket, an aura gem to the first free aura socket.
+- **Click** an aura socket to switch that aura on or off.
+- **Right click** anything to take it off, unsocket it, or throw it on the
+  ground.
+- Hover anything for its full card — stats, tags, mana, cooldown, damage per
+  use and damage per second at your current build.
+
+## Character sheet
+
+`P` puts a narrow strip down the right-hand edge of the screen and leaves it
+there while you fight. It shows DPS and average hit for your best-scaling
+socketed gem, crit chance and multiplier, attack and cast speed, every damage
+multiplier that is not 1.0, life and life regeneration, energy shield, armour
+(and what it is actually worth as a percentage against a typical hit), evasion
+(and your chance to evade), resistance, mana, mana regeneration, how much mana
+your auras are holding, movement speed, and your progress through the atlas.
+
+## Passive skill tree
+
+`T` opens it, and so does every level-up, because a level-up hands you a point.
+Three arms — might, agility and arcana — radiate out of one origin, each a chain
+of clusters of small nodes ending in a **notable**, with side branches hanging
+off the middle. Around ninety nodes in all.
+
+A node can be taken if it touches one you already own; the ones you could take
+right now pulse gold. Points are never refunded, so the tree is the shape of a
+build rather than a menu. Pan with `WASD` or by dragging with the right mouse
+button, and the button in the corner switches between the two zoom levels.
+
+Everything on the tree feeds the same stat block the character sheet prints and
+the damage code reads, so `+35% SLAM DAMAGE` really does make Earthshatter hit
+harder, and `+140 ARMOUR` really does make big hits glance off.
 
 ## Gear
 
-Helmets, body armour and weapons drop from monsters (rares always drop a piece)
-and are equipped by walking over them — the piece you were wearing drops at your
-feet so you can swap back. Everything you wear is drawn on the character: the
+Helmets, body armour and weapons drop from monsters (rares always drop a piece).
+Walking over a piece puts it in your pack; putting it on is a click in the
+inventory (`R`), and the piece it replaces goes back in the pack. Armour is not
+just a name any more — helms and body armour carry armour, evasion and energy
+shield, and those are what stand between you and the hit.
+Everything you wear is drawn on the character: the
 sheet is re-baked per gear combination, so a horned warhelm, crusader plate and
 a greataxe all show up on the sprite in every animation and all eight facings.
 
@@ -53,30 +141,111 @@ or ball and drags a fatter arc behind it, so a Carnage Cleaver reads as heavy
 next to a Rusted Woodaxe rather than just being the same shape in another
 colour.
 
-### Gear test menu
+### The library
 
-Press `G` in-game for a menu listing every modular component — all helmets, body
-armours and weapons — with its icon, tier colour and stats. Clicking one drops it
-at your feet and closes the menu, so any piece can be tried on in a couple of
-seconds. The world is frozen while the menu is open, and the gear you are
-currently wearing is outlined in gold.
+Press `G` in-game for the library: every modular component in the game on one
+screen, in three tabs — **gear**, **skill gems** and **aura gems**. Hover
+anything to read what it actually does, in full, at the bottom of the screen;
+click it to drop one at your feet and close the menu, so any piece or any gem
+can be tried in a couple of seconds. The world is frozen while it is open, and
+what you already wear or have socketed is outlined in gold.
 
 ## Skill gems
 
-You begin with one random gem. The rest drop from monsters (rares always drop
-one). Picking up a duplicate raises that gem's level for more damage.
+You begin with one random gem in your pack. The rest drop from monsters (rares
+always drop one). Picking up a gem you already own raises its level; picking up
+one you do not goes into the pack for you to socket. Thirty-two of them, and
+every one carries **tags** — attack or spell, slam, area, projectile, and its
+element — which decide what on the passive tree and which auras make it hit
+harder.
+
+**Attacks** — these swing whatever is in your hands, so the weapon matters:
+
+- **Cleave** — two sweeping cuts through a wide arc
+- **Double Strike** — two fast stabs at one foe, very happy to crit
+- **Molten Strike** — a burning swing that spits four exploding balls of magma
+- **Lightning Strike** — throws three piercing, shocking bolts along the swing
+- **Cyclone** — spin through the pack, cutting everything, moving faster
+- **Flicker Strike** — teleport to the nearest foe and cut it on arrival
+- **Split Arrow** — five arrows in a spread
+- **Rain of Arrows** — a volley high into the air that falls across a circle
+
+**Slams** — drive a weapon into the ground, and the ground answers:
+
+- **Ground Slam** — a wave of broken earth in a cone; knocks back and stuns
+- **Sunder** — a fracture that runs forward in three growing, erupting steps
+- **Earthshatter** — spikes of rock erupt out of the ground in a fan
+- **Tectonic Slam** — four burning fissures tear out around you
+- **Ice Crash** — three widening rings of shattering cold
+- **Glacial Hammer** — a heavy cold blow that chills everything it touches
+- **Infernal Blow** — a burning slam; what you kill with it detonates
+- **Leap Slam** — leap through the air and come down weapon-first
+
+**Spells**:
 
 - **Fireball** — exploding orb of flame, ignites
+- **Firestorm** — meteors rain on the ground you picked, for two seconds
 - **Frostbolt** — slow piercing shard, chills
 - **Ice Nova** — ring of frost around you
+- **Freezing Pulse** — a cone of shards that lose their bite with distance
+- **Frost Bomb** — a crystal that drinks the heat, then detonates
+- **Vortex** — an implosion of cold that leaves chilled ground behind
 - **Arc** — lightning that chains between foes, shocks
-- **Ground Slam** — shatters the earth, knocks back and stuns
-- **Ethereal Knives** — fan of piercing spectral blades
-- **Firestorm** — meteors rain on the target area
-- **Blade Vortex** — orbiting blades shred everything nearby
+- **Spark** — five erratic sparks that skitter off and linger
+- **Ball Lightning** — a slow orb pulsing lightning into everything near it
+- **Storm Call** — marks the ground; a column of lightning answers it
+- **Discharge** — a huge nova of fire, ice and lightning at once
+- **Ethereal Knives** — a fan of seven piercing spectral blades
+- **Bladefall** — three widening waves of blades out of nothing
+- **Blade Vortex** — blades orbit you for six seconds, shredding all nearby
 
 Ailments: **ignite** burns over time, **chill** slows, **shock** amplifies
-damage taken.
+damage taken. Ailment effect scales with the tree and with Malevolence.
+
+### Slams put a hole in the ground
+
+Every slam plays the same animation — overhead, then driven down — and every one
+leaves the same evidence: a dust cloud, a crack decal, an expanding shockwave
+ring, a shove of the camera and a spray of dirt. What differs is what comes up
+afterwards, and each of those is its own effect drawn on the ground: Sunder's
+fracture stepping forward, Earthshatter's spikes of rock, Tectonic Slam's
+burning fissures, Ice Crash's rings.
+
+Leap Slam and Flicker Strike get an animation of their own — crouch, launch,
+tuck at the top of the arc, then drive the weapon down and land on it — and the
+exile really does leave the ground: the shadow stays behind and shrinks while
+the sprite rises.
+
+## Aura gems
+
+The other half of the library. An aura gem is socketed into one of five aura
+sockets and then switched **on**, at which point it holds a slice of your
+maximum mana for as long as it runs and changes what you are. Seventeen of them,
+and they work the way their Path of Exile namesakes do.
+
+**Heralds** — cheap, and they turn your kills into a chain reaction:
+
+- **Herald of Ash** — adds fire damage; what you kill bursts into flame
+- **Herald of Ice** — adds cold damage; what you kill shatters in a nova
+- **Herald of Thunder** — adds lightning damage; bolts fall on foes near the
+  one you struck
+
+**Offence** — Hatred (+40% cold and adds cold), Anger (fire), Wrath (lightning),
+Precision (+4% crit, +10% attack damage), Zealotry (+30% spell damage),
+Malevolence (+40% ailment effect), and **Righteous Fire**, which sets you alight:
+everything near you burns, your fire damage goes up by half, and it burns your
+own life away as long as it runs.
+
+**Defence and utility** — Determination (+320 armour), Grace (+380 evasion),
+Discipline (+150 energy shield and a much faster recharge), Haste (+15% attack
+and cast speed, +12% movement), Clarity (mana regeneration), Vitality (life
+regeneration), Purity of Elements (+25% elemental resistance).
+
+Aura gems level like skill gems, and the tree's **aura effect** nodes scale
+every one of them at once. Reservation is real: run Hatred, Determination and
+Grace together and you have 10% of your mana left to cast with, which is exactly
+the trade the game wants you to think about. The running auras orbit the exile
+as coloured motes and sit next to your gear on the HUD.
 
 ## The bestiary
 
@@ -97,6 +266,8 @@ The JS build's `?query` flags, as command line arguments:
   starts wearing that gear
 - `--shot out.png` — save a screenshot and quit (headless QA)
 - `--fullscreen` — fill the monitor instead of the 960x540 window
+- `--ui <panel>` — open a panel on the first frame, for headless screenshots:
+  `inventory`, `library`, `skills`, `auras`, `tree`, `stats` or `menu`
 
 ## How it is put together
 
@@ -106,10 +277,16 @@ The JS build's `?query` flags, as command line arguments:
 | `canvas.rs` | a CPU pixel canvas implementing the slice of the 2d context the game uses |
 | `sprites.rs` | every sprite, baked procedurally at boot |
 | `items.rs` | modular gear: stats *and* the pixel-art parameters it is drawn from |
-| `world.rs` | map generation, props, collision |
-| `skills.rs` | skill gems, projectiles, damage, ailments |
+| `world.rs` | map generation per biome, props, collision |
+| `atlas.rs` | the atlas of nodes, the biome table, the map being run |
+| `skills.rs` | skill gems, aura gems, projectiles, damage, ailments |
+| `passives.rs` | the passive tree: its layout, and folding it into modifiers |
+| `stats.rs` | the character sheet: level + gear + passives + auras in one place |
 | `entities.rs` | the player, monsters and their AI, XP, loot |
-| `gearmenu.rs` | the `G` test menu |
+| `ui.rs` | which panel has the mouse; the escape menu and character sheet |
+| `inventory.rs` | the `R` panel: worn gear, sockets and the pack |
+| `tree_ui.rs` | drawing and driving the passive tree |
+| `gearmenu.rs` | the `G` library: gear, skill gems and aura gems |
 | `game.rs` | the simulation step, isometric rendering, lighting and UI |
 | `sfx.rs` | the WebAudio graphs the JS patched live, rendered to PCM at boot |
 | `sprite_assets.rs` | naming, export and re-import of every sprite, for the editor |
@@ -133,7 +310,7 @@ cargo run --release -- --export-sprites     # writes assets/sprites/base/
 python3 tools/sprite-editor/serve.py        # http://127.0.0.1:8123/
 ```
 
-The export writes 96 images — every actor sheet, effect, projectile, decal,
+The export writes 198 images — every actor sheet, effect, projectile, decal,
 tile, prop, icon, gem, item icon and pickup — plus a `manifest.json` giving each
 one its frame size, anchor point, direction count and animation table, which is
 what lets the editor show frames and play animations rather than a flat bitmap.
@@ -262,8 +439,14 @@ want to keep in history.
 
 ## Parity
 
-The port is checked against the JS build by rendering both and diffing the
-pixels. Baked art is compared by running the same fixed layout through each:
+`js/` is the original vanilla-JS build, kept as the reference the *rendering*
+port was measured against. It is a single endless map with nine gems and no
+atlas, inventory, tree or auras — everything above is Rust-only, and the JS
+build is frozen as the thing the pixel work was checked against rather than a
+second copy of the game.
+
+For what both builds do have, the port is checked by rendering both and diffing
+the pixels. Baked art is compared by running the same fixed layout through each:
 
 | Compared | Result |
 |----------|--------|

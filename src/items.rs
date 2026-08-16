@@ -77,7 +77,20 @@ pub enum ProjKind {
     Arrow,
     Bolt,
     Cultbolt,
+    Spark,
+    BallLightning,
 }
+
+pub const PROJ_KINDS: [ProjKind; 8] = [
+    ProjKind::Fireball,
+    ProjKind::Frostbolt,
+    ProjKind::Knife,
+    ProjKind::Arrow,
+    ProjKind::Bolt,
+    ProjKind::Cultbolt,
+    ProjKind::Spark,
+    ProjKind::BallLightning,
+];
 
 /// The pixel-art parameters `drawWeaponShape` reads.
 #[derive(Clone, Copy)]
@@ -107,7 +120,8 @@ impl Default for WpnArt {
     }
 }
 
-/// Gear bonuses. Multiplicative for dmg/spell/speed, additive for life/mana.
+/// Gear bonuses. Multiplicative for dmg/spell/speed, additive for everything
+/// that is a flat pool or a flat defence.
 #[derive(Clone, Copy)]
 pub struct Mods {
     pub dmg: f32,
@@ -115,6 +129,9 @@ pub struct Mods {
     pub speed: f32,
     pub life: f32,
     pub mana: f32,
+    pub armour: f32,
+    pub evasion: f32,
+    pub es: f32,
 }
 
 impl Default for Mods {
@@ -125,6 +142,9 @@ impl Default for Mods {
             speed: 1.0,
             life: 0.0,
             mana: 0.0,
+            armour: 0.0,
+            evasion: 0.0,
+            es: 0.0,
         }
     }
 }
@@ -769,6 +789,8 @@ fn build_items() -> Vec<Item> {
         },
         mods: Mods {
             life: 8.0,
+            evasion: 30.0,
+            armour: 12.0,
             ..Default::default()
         },
         ..Default::default()
@@ -786,6 +808,7 @@ fn build_items() -> Vec<Item> {
         },
         mods: Mods {
             life: 16.0,
+            armour: 55.0,
             ..Default::default()
         },
         ..Default::default()
@@ -804,6 +827,7 @@ fn build_items() -> Vec<Item> {
         mods: Mods {
             life: 26.0,
             dmg: 1.04,
+            armour: 90.0,
             ..Default::default()
         },
         ..Default::default()
@@ -821,6 +845,7 @@ fn build_items() -> Vec<Item> {
         },
         mods: Mods {
             life: 34.0,
+            armour: 140.0,
             ..Default::default()
         },
         ..Default::default()
@@ -841,6 +866,8 @@ fn build_items() -> Vec<Item> {
             life: 30.0,
             spell: 1.15,
             mana: 20.0,
+            es: 60.0,
+            evasion: 40.0,
             ..Default::default()
         },
         ..Default::default()
@@ -881,6 +908,8 @@ fn build_items() -> Vec<Item> {
         mods: Mods {
             life: 18.0,
             speed: 1.03,
+            evasion: 160.0,
+            armour: 30.0,
             ..Default::default()
         },
         ..Default::default()
@@ -901,6 +930,8 @@ fn build_items() -> Vec<Item> {
         },
         mods: Mods {
             life: 30.0,
+            armour: 180.0,
+            evasion: 40.0,
             ..Default::default()
         },
         ..Default::default()
@@ -922,6 +953,7 @@ fn build_items() -> Vec<Item> {
         mods: Mods {
             life: 55.0,
             speed: 0.94,
+            armour: 420.0,
             ..Default::default()
         },
         ..Default::default()
@@ -945,6 +977,7 @@ fn build_items() -> Vec<Item> {
             life: 10.0,
             spell: 1.22,
             mana: 28.0,
+            es: 220.0,
             ..Default::default()
         },
         ..Default::default()
@@ -967,6 +1000,8 @@ fn build_items() -> Vec<Item> {
             life: 70.0,
             dmg: 1.08,
             spell: 1.12,
+            armour: 300.0,
+            es: 180.0,
             ..Default::default()
         },
         ..Default::default()
@@ -1023,6 +1058,9 @@ pub fn fold_mods(eq: &Equipment) -> Mods {
         m.speed *= it.mods.speed;
         m.life += it.mods.life;
         m.mana += it.mods.mana;
+        m.armour += it.mods.armour;
+        m.evasion += it.mods.evasion;
+        m.es += it.mods.es;
     }
     m
 }

@@ -4,16 +4,17 @@
 // onto its 2d context; main.rs hands that buffer to Bevy as a texture.
 // ---------------------------------------------------------------------------
 
+use crate::atlas::{self, biome, gen_atlas, make_level, Biome};
 use crate::canvas::Canvas;
 use crate::entities::*;
-use crate::gearmenu::{self, GearMenu};
 use crate::items::*;
 use crate::sfx::SfxId;
 use crate::skills::*;
 use crate::sprites::*;
 use crate::state::*;
+use crate::ui::{self, Ui};
 use crate::util::*;
-use crate::world::{gen_world, try_move, MAP_H, MAP_W};
+use crate::world::{gen_biome_world, gen_world, try_move};
 
 // --- input ------------------------------------------------------------------
 
@@ -24,7 +25,7 @@ pub struct Input {
     pub left: bool,
     pub right: bool,
     pub space: bool,
-    /// q e r f 1 2 3 — the seven keyed gem slots
+    /// q e f c 1 2 3 — the seven keyed gem slots
     pub slot_keys: [bool; 7],
     pub mx: f32,
     pub my: f32,
@@ -35,6 +36,12 @@ pub struct Input {
     /// `mousedown`, so holding the button down does not roll into an attack.
     pub swallow: [bool; 3],
     pub g: bool,
+    /// r — the inventory
+    pub r_key: bool,
+    /// t — the passive tree
+    pub t: bool,
+    /// p — the character sheet
+    pub p: bool,
     pub esc: bool,
     pub enter: bool,
     pub m: bool,
@@ -69,7 +76,10 @@ pub fn mouse_world(game: &Game, input: &Input) -> (f32, f32) {
 pub fn new_game(sheets: &Sheets, demo: bool) -> Game {
     let mut rng = Rng::from_clock();
     let world = gen_world(&mut rng, sheets);
-    let player = new_player();
+    let mut player = new_player();
+    player.x = world.w as f32 / 2.0;
+    player.y = world.h as f32 / 2.0;
+    let atlas = gen_atlas(&mut rng);
     let cam = Cam {
         x: w2sx(player.x, player.y),
         y: w2sy(player.x, player.y),
@@ -82,6 +92,7 @@ pub fn new_game(sheets: &Sheets, demo: bool) -> Game {
         projectiles: Vec::new(),
         effects: Vec::new(),
         decals: Vec::new(),
+        ground: Vec::new(),
         texts: Vec::new(),
         drops: Vec::new(),
         particles: Vec::new(),
@@ -92,6 +103,8 @@ pub fn new_game(sheets: &Sheets, demo: bool) -> Game {
         msgs: Vec::new(),
         player,
         world,
+        atlas,
+        level: None,
         next_wave: 18.0,
         shx: 0.0,
         shy: 0.0,
@@ -102,68 +115,158 @@ pub fn new_game(sheets: &Sheets, demo: bool) -> Game {
         start_eq: None,
         sfx_queue: Vec::new(),
         muted: false,
+        quit: false,
+        cleared: None,
+        leveled: false,
     }
 }
 
 /// The title screen runs over a live world, so boot spawns a few packs.
 pub fn boot_world(game: &mut Game) {
     for _ in 0..10 {
-        let x = game.rng.range(10.0, MAP_W as f32 - 10.0);
-        let y = game.rng.range(10.0, MAP_H as f32 - 10.0);
+        let x = game.rng.range(10.0, game.world.w as f32 - 10.0);
+        let y = game.rng.range(10.0, game.world.h as f32 - 10.0);
         spawn_pack(game, x, y, false);
     }
 }
 
+/// Roll a fresh exile and put them on the atlas to pick their first map.
 pub fn start_run(game: &mut Game, sheets: &mut Sheets) {
+    clear_field(game);
+    game.kills = 0;
+    game.msgs.clear();
+    game.time = 0.0;
+    game.level = None;
+    game.cleared = None;
+    game.player = new_player();
+    if let Some(eq) = game.start_eq {
+        game.player.eq = eq;
+        recalc_player(&mut game.player);
+    }
+    sheets.ensure_player_sheet(&game.player.eq);
+    game.atlas = gen_atlas(&mut game.rng);
+    // one gem in the pack to start with, so there is a choice to make
+    let pool = gem_drop_pool();
+    let start = *game.rng.pick(&pool);
+    game.player.bag.push(Carried::Gem(start));
+    game.state = GameState::Atlas;
+    game.msg("PICK A MAP. THE ATLAS IS ALL THERE IS NOW.", hex("#9a8f7a"));
+    if game.demo {
+        // the demo wants a full toolbox and a fight, straight away
+        for (i, id) in gem_drop_pool().into_iter().enumerate() {
+            game.player.gems[gem_index(id)] = 1;
+            if i + 1 < 9 {
+                game.player.slots[i + 1] = Some(Slot { id, lvl: 1 });
+            }
+        }
+        for (i, id) in AURA_ORDER.into_iter().take(3).enumerate() {
+            game.player.aura_gems[aura_index(id)] = 1;
+            game.player.aura_slots[i] = Some(id);
+            game.player.auras[aura_index(id)] = true;
+        }
+        recalc_player(&mut game.player);
+        enter_node(game, sheets, 0);
+    }
+}
+
+fn clear_field(game: &mut Game) {
     game.monsters.clear();
     game.projectiles.clear();
     game.effects.clear();
     game.decals.clear();
+    game.ground.clear();
     game.texts.clear();
     game.drops.clear();
     game.particles.clear();
     game.timers.clear();
     game.fx_lights.clear();
-    game.kills = 0;
-    game.msgs.clear();
-    game.time = 0.0;
-    game.world = gen_world(&mut game.rng, sheets);
-    game.player = new_player();
-    if let Some(eq) = game.start_eq {
-        game.player.eq = eq;
-        recalc_eq(&mut game.player);
-    }
+}
+
+/// Drop into the map behind an atlas node.
+pub fn enter_node(game: &mut Game, sheets: &mut Sheets, node: usize) {
+    let b: Biome = game.atlas.nodes[node].biome;
+    let seed = game.atlas.nodes[node].seed;
+    clear_field(game);
+    game.level = Some(make_level(node, &game.atlas.nodes[node]));
+    game.atlas.at = node;
+    // the node's own seed, so walking back into a map finds the same ground
+    let mut wrng = Rng(Mulberry32::new(seed));
+    game.world = gen_biome_world(&mut wrng, sheets, b);
+    game.player.x = game.world.w as f32 / 2.0;
+    game.player.y = game.world.h as f32 / 2.0;
+    game.player.z = 0.0;
+    game.player.leap = None;
+    game.player.bv = None;
+    game.player.cyc = None;
+    game.player.lock = 0.0;
+    game.player.cast = None;
+    game.player.trail.clear();
+    recalc_player(&mut game.player);
+    game.player.hp = game.player.hp_max;
+    game.player.mana = game.player.mana_max;
+    game.player.es = game.player.es_max;
     sheets.ensure_player_sheet(&game.player.eq);
-    let pool = gem_drop_pool();
-    let start = *game.rng.pick(&pool);
-    add_gem(game, start);
-    // initial packs scattered away from spawn
-    for _ in 0..16 {
-        let mut x = game.rng.range(6.0, MAP_W as f32 - 6.0);
-        let mut y = game.rng.range(6.0, MAP_H as f32 - 6.0);
+    game.cam.x = w2sx(game.player.x, game.player.y);
+    game.cam.y = w2sy(game.player.x, game.player.y);
+
+    // packs scattered away from where you land, scaled to the size of the map
+    let packs = (game.world.w * game.world.h / 320).clamp(10, 26);
+    for _ in 0..packs {
+        let mut x = game.rng.range(6.0, game.world.w as f32 - 6.0);
+        let mut y = game.rng.range(6.0, game.world.h as f32 - 6.0);
         let mut tries = 0;
         while dist(x, y, game.player.x, game.player.y) < 12.0 && tries < 40 {
             tries += 1;
-            x = game.rng.range(6.0, MAP_W as f32 - 6.0);
-            y = game.rng.range(6.0, MAP_H as f32 - 6.0);
+            x = game.rng.range(6.0, game.world.w as f32 - 6.0);
+            y = game.rng.range(6.0, game.world.h as f32 - 6.0);
         }
         spawn_pack(game, x, y, false);
     }
-    game.next_wave = 18.0;
+    game.next_wave = game.time + 14.0;
     game.state = GameState::Play;
-    game.msg("THE ASHEN MOOR HUNGERS. SURVIVE.", hex("#9a8f7a"));
-    if game.demo {
-        for id in gem_drop_pool() {
-            if game.player.gems[gem_index(id)] == 0 {
-                add_gem(game, id);
-            }
-        }
-        for _ in 0..3 {
-            let x = game.player.x + game.rng.range(-7.0, 7.0);
-            let y = game.player.y + game.rng.range(-7.0, 7.0);
-            spawn_pack(game, x, y, true);
+    let (name, goal, tier) = {
+        let l = game.level.as_ref().unwrap();
+        (l.name.clone(), l.goal, l.tier)
+    };
+    game.msg(format!("{} - TIER {}", name, tier), hex("#ffd24a"));
+    game.msg(format!("SLAY {} TO OPEN THE WAY BACK", goal), hex("#9a8f7a"));
+    game.msg(biome(b).desc, hex("#6a6478"));
+}
+
+/// Back to the atlas. `completed` marks the node as cleared.
+pub fn leave_level(game: &mut Game, completed: bool) {
+    if let Some(l) = game.level.take() {
+        if completed {
+            game.atlas.nodes[l.node].completed = true;
+            game.cleared = Some(l.name.clone());
+            game.msg(format!("{} CLEARED", l.name), hex("#ffd24a"));
+        } else {
+            game.cleared = None;
+            game.msg(format!("YOU FLED {}", l.name), hex("#8a4a4a"));
         }
     }
+    clear_field(game);
+    game.state = GameState::Atlas;
+    game.player.hp = game.player.hp_max;
+    game.player.mana = game.player.mana_max;
+    game.player.es = game.player.es_max;
+    game.player.lock = 0.0;
+    game.player.cast = None;
+    game.player.leap = None;
+    game.player.bv = None;
+    game.player.cyc = None;
+    game.player.z = 0.0;
+}
+
+/// Death sends you back to the atlas, not to the start. The map you died in
+/// stays uncleared.
+pub fn resurrect(game: &mut Game) {
+    game.player.hp = game.player.hp_max;
+    game.player.mana = game.player.mana_max;
+    game.player.es = game.player.es_max;
+    game.player.iframes = 1.0;
+    leave_level(game, false);
+    game.msg("YOU WAKE ON THE SHORE, AGAIN", hex("#9a8f7a"));
 }
 
 // --- player update -------------------------------------------------------------
@@ -171,12 +274,12 @@ pub fn start_run(game: &mut Game, sheets: &mut Sheets) {
 /// the default attack borrows its timing from the equipped weapon, so a
 /// crossbow snaps and a greataxe winds up
 fn attack_timing(p: &Player, id: GemId) -> (f32, f32) {
+    let d = gem(id);
     if id != GemId::Strike {
-        let g = gem(id);
-        return (g.ct, g.hit_frac);
+        return (cast_time(&p.stats, d), d.hit_frac);
     }
     let w = weapon_of(p);
-    (w.ct, w.hit_frac)
+    ((w.ct / p.stats.atk_speed.max(0.2)).max(0.06), w.hit_frac)
 }
 
 fn start_reload(game: &mut Game) {
@@ -201,7 +304,7 @@ fn try_cast_slot(game: &mut Game, input: &Input, i: usize) {
     };
     let def = gem(slot.id);
     let p = &game.player;
-    if p.lock > 0.0 || p.dash > 0.0 || p.reload_t > 0.0 {
+    if p.lock > 0.0 || p.dash > 0.0 || p.reload_t > 0.0 || p.leap.is_some() {
         return;
     }
     if p.cds[gem_index(slot.id)] > 0.0 {
@@ -235,14 +338,85 @@ fn try_cast_slot(game: &mut Game, input: &Input, i: usize) {
     });
 }
 
+/// Righteous Fire, and anything else that simply runs while it is switched on.
+fn update_auras(game: &mut Game, dt: f32) {
+    game.player.herald_cd = (game.player.herald_cd - dt).max(0.0);
+    game.player.infernal = (game.player.infernal - dt).max(0.0);
+
+    let rf = aura_index(AuraId::RighteousFire);
+    if !game.player.auras[rf] {
+        game.player.rf_tick = 0.0;
+        return;
+    }
+    // the fire burns your own life first, then everything standing in it
+    let degen = game.player.stats.life_degen * dt;
+    if degen > 0.0 {
+        degen_player(game, degen);
+    }
+    game.player.rf_tick -= dt;
+    let (px, py) = (game.player.x, game.player.y);
+    if game.rng.chance(dt * 14.0) {
+        let a = game.rng.range(0.0, TAU);
+        let r = game.rng.range(0.0, 1.6);
+        let col = *game
+            .rng
+            .pick(&[hex("#ff9a3c"), hex("#e0561f"), hex("#ffd27a")]);
+        game.particles.push(Particle {
+            x: px + a.cos() * r,
+            y: py + a.sin() * r,
+            z: game.rng.range(0.0, 6.0),
+            vx: 0.0,
+            vy: 0.0,
+            vz: game.rng.range(4.0, 9.0),
+            grav: -2.0,
+            col,
+            ttl: game.rng.range(0.25, 0.6),
+            size: 1.0,
+            glow: true,
+        });
+    }
+    if game.player.rf_tick <= 0.0 {
+        game.player.rf_tick = 0.4;
+        let lv = game.player.aura_gems[rf].max(1) as f32;
+        let s = &game.player.stats;
+        let dmg = 11.0
+            * (1.0 + 0.14 * (lv - 1.0))
+            * (1.0 + 0.07 * (game.player.level as f32 - 1.0))
+            * s.fire
+            * s.area
+            * s.aura_effect;
+        aoe_monsters(
+            game,
+            px,
+            py,
+            2.4,
+            dmg,
+            HitOpts {
+                ignite: dmg * 0.5,
+                no_herald: true,
+                ..Default::default()
+            },
+        );
+        game.fx_light(px, py, 46.0, rgba(255, 140, 50, 0.4), 0.4);
+    }
+}
+
 fn update_player(game: &mut Game, input: &Input, dt: f32) {
     if game.player.hp <= 0.0 {
         return;
     }
     {
+        let (lr, mr, esr) = {
+            let s = &game.player.stats;
+            (s.life_regen, s.mana_regen, s.es_regen)
+        };
         let p = &mut game.player;
-        p.hp = p.hp_max.min(p.hp + 2.2 * dt);
-        p.mana = p.mana_max.min(p.mana + 9.0 * dt);
+        p.hp = p.hp_max.min(p.hp + lr * dt);
+        p.mana = p.mana_max.min(p.mana + mr * dt);
+        p.es_wait = (p.es_wait - dt).max(0.0);
+        if p.es_wait <= 0.0 && p.es < p.es_max {
+            p.es = p.es_max.min(p.es + esr * dt);
+        }
         p.iframes = (p.iframes - dt).max(0.0);
         p.hurt_t = (p.hurt_t - dt).max(0.0);
         p.dash_cd = (p.dash_cd - dt).max(0.0);
@@ -253,6 +427,8 @@ fn update_player(game: &mut Game, input: &Input, dt: f32) {
         }
         p.anim_t += dt;
     }
+
+    update_auras(game, dt);
 
     // aim
     let mw = mouse_world(game, input);
@@ -272,6 +448,29 @@ fn update_player(game: &mut Game, input: &Input, dt: f32) {
             c.done = true;
         }
         fire_gem(game, id, lvl, ax, ay);
+    }
+
+    // a leap owns the exile's position until it lands
+    if game.player.leap.is_some() {
+        let done = {
+            let l = game.player.leap.as_mut().unwrap();
+            l.t += dt;
+            let k = clamp01(l.t / l.dur);
+            let x = lerp(l.x0, l.x1, k);
+            let y = lerp(l.y0, l.y1, k);
+            (x, y, (k * PI).sin() * 22.0, k >= 1.0, l.lvl)
+        };
+        let p = &mut game.player;
+        p.x = done.0;
+        p.y = done.1;
+        p.z = done.2;
+        p.anim = AnimId::Leap;
+        if done.3 {
+            p.z = 0.0;
+            p.leap = None;
+            leap_slam_impact(game, done.4);
+        }
+        return;
     }
 
     // crossbow: crank a fresh bolt in once the magazine runs dry
@@ -326,6 +525,9 @@ fn update_player(game: &mut Game, input: &Input, dt: f32) {
         game.sfx(SfxId::Dash);
     }
 
+    // cyclone lets you keep moving through the lock, faster
+    let spinning = game.player.cyc.is_some();
+
     if game.player.dash > 0.0 {
         game.player.dash -= dt;
         let (mut x, mut y, r, dvx, dvy) = {
@@ -344,11 +546,11 @@ fn update_player(game: &mut Game, input: &Input, dt: f32) {
         p.x = x;
         p.y = y;
         p.trail.push(TrailPt { x, y, ttl: 0.25 });
-    } else if game.player.lock <= 0.0 {
+    } else if game.player.lock <= 0.0 || spinning {
         if wv.0 != 0.0 || wv.1 != 0.0 {
             let (mut x, mut y, r, spd) = {
                 let p = &game.player;
-                (p.x, p.y, p.r, p.speed)
+                (p.x, p.y, p.r, p.speed * if spinning { 1.25 } else { 1.0 })
             };
             try_move(
                 &game.world,
@@ -362,8 +564,10 @@ fn update_player(game: &mut Game, input: &Input, dt: f32) {
             p.x = x;
             p.y = y;
             p.run_t += dt;
-            p.anim = AnimId::Run;
-        } else {
+            if p.lock <= 0.0 {
+                p.anim = AnimId::Run;
+            }
+        } else if game.player.lock <= 0.0 {
             game.player.anim = AnimId::Idle;
         }
     }
@@ -407,7 +611,7 @@ fn update_player(game: &mut Game, input: &Input, dt: f32) {
             }
             if tick {
                 let (px, py) = (game.player.x, game.player.y);
-                let dmg = gem_dmg(game, 8.0, lvl);
+                let dmg = gem_dmg(game, GemId::BladeVortex, 8.0, lvl);
                 aoe_monsters(
                     game,
                     px,
@@ -423,14 +627,47 @@ fn update_player(game: &mut Game, input: &Input, dt: f32) {
         }
     }
 
+    // cyclone ticks
+    if let Some(cy) = game.player.cyc.as_ref() {
+        if game.time > cy.until {
+            game.player.cyc = None;
+        } else {
+            let tick = game.time >= cy.tick_at;
+            let lvl = cy.lvl;
+            if tick {
+                game.player.cyc.as_mut().unwrap().tick_at = game.time + 0.16;
+                let (px, py) = (game.player.x, game.player.y);
+                let w = item(game.player.eq.weapon);
+                let dmg = gem_dmg(game, GemId::Cyclone, 9.0 + w.dmg * 0.25, lvl);
+                aoe_monsters(
+                    game,
+                    px,
+                    py,
+                    w.range + 0.5,
+                    dmg,
+                    HitOpts {
+                        knock: 0.5,
+                        ..Default::default()
+                    },
+                );
+                game.player.anim = AnimId::Melee;
+                game.player.anim_t = 0.0;
+                game.player.anim_dur = 0.16;
+            }
+        }
+    }
+
     // pickups
     let mut i = game.drops.len();
     while i > 0 {
         i -= 1;
+        if i >= game.drops.len() {
+            continue;
+        }
         game.drops[i].t += dt;
         if game.drops[i].grace > 0.0 {
             game.drops[i].grace -= dt;
-            continue; // don't re-grab what you just swapped off
+            continue; // don't re-grab what you just dropped
         }
         let (dx, dy, kind) = {
             let d = &game.drops[i];
@@ -439,32 +676,23 @@ fn update_player(game: &mut Game, input: &Input, dt: f32) {
         if dist(dx, dy, game.player.x, game.player.y) >= 0.8 {
             continue;
         }
-        match kind {
+        let taken = match kind {
             DropKind::Item(id) => {
                 if game.player.pickup_cd > 0.0 {
-                    continue; // one swap per pass, or you ping-pong on a pile
+                    continue;
                 }
-                let prev = equip_item(&mut game.player, id);
-                game.player.pickup_cd = 0.8;
-                game.sfx(SfxId::Equip);
-                let it = item(id);
-                game.msg(format!("EQUIPPED: {}", it.name), TIER_COL[it.tier]);
-                let (px, py) = (game.player.x, game.player.y);
-                game.add_text(px, py, it.name, TIER_COL[it.tier], false);
-                if let Some(prev) = prev {
-                    let x = px + game.rng.range(-0.7, 0.7);
-                    let y = py + game.rng.range(-0.7, 0.7);
-                    let di = drop_item(game, x, y, prev);
-                    game.drops[di].grace = 3.0; // leave room to walk off it
-                }
+                game.player.pickup_cd = 0.25;
+                take_item(game, id)
             }
             DropKind::Gem(id) => add_gem(game, id),
+            DropKind::Aura(id) => add_aura_gem(game, id),
             DropKind::HpOrb => {
                 let p = &mut game.player;
                 p.hp = p.hp_max.min(p.hp + p.hp_max * 0.25);
                 game.sfx(SfxId::Pickup);
                 let (px, py) = (game.player.x, game.player.y);
                 game.add_text(px, py, "LIFE", hex("#e05a5a"), false);
+                true
             }
             DropKind::MpOrb => {
                 let p = &mut game.player;
@@ -472,9 +700,22 @@ fn update_player(game: &mut Game, input: &Input, dt: f32) {
                 game.sfx(SfxId::Pickup);
                 let (px, py) = (game.player.x, game.player.y);
                 game.add_text(px, py, "MANA", hex("#5a8ae0"), false);
+                true
             }
+        };
+        if taken {
+            game.drops.remove(i);
+        } else {
+            // no room: leave it where it is and stop nagging for a while
+            game.drops[i].grace = 3.0;
         }
-        game.drops.remove(i);
+    }
+
+    // the way home
+    if let Some((portx, porty)) = game.level.as_ref().and_then(|l| l.portal) {
+        if dist(portx, porty, game.player.x, game.player.y) < 0.9 {
+            leave_level(game, true);
+        }
     }
 }
 
@@ -496,21 +737,61 @@ pub fn update(game: &mut Game, input: &Input, dt: f32, sheets: &Sheets) {
     }
 
     update_player(game, input, dt);
+    if game.state != GameState::Play {
+        return; // a portal or a death ended the level mid-frame
+    }
     update_monsters(game, dt, sheets);
     update_projectiles(game, dt);
+    update_ground(game, dt);
     update_effects(game, dt, &|fx: FxKind| {
         let a = sheets.fx(fx).anim(AnimId::A).unwrap();
         (a.frames, a.fps)
     });
 
-    // wave director
-    if game.time > game.next_wave && game.monsters.len() < 60 && game.player.hp > 0.0 {
-        game.next_wave = game.time + game.rng.range(14.0, 20.0);
+    // --- the quota, and the way back ---
+    let open_portal = match game.level.as_ref() {
+        Some(l) => l.portal.is_none() && l.kills >= l.goal,
+        None => false,
+    };
+    if open_portal {
+        let (px, py) = (game.player.x, game.player.y);
+        let mut x = px + game.player.aim.cos() * 2.2;
+        let mut y = py + game.player.aim.sin() * 2.2;
+        if crate::world::blocked(&game.world, x, y, 0.6) {
+            x = px;
+            y = py;
+        }
+        if let Some(l) = game.level.as_mut() {
+            l.portal = Some((x, y));
+        }
+        game.sfx(SfxId::LevelUp);
+        game.msg("THE WAY BACK OPENS - STEP THROUGH IT", hex("#c86bff"));
+        game.fx_light(x, y, 110.0, rgba(180, 110, 255, 0.8), 1.2);
+        game.shake(4.0);
+    }
+
+    // wave director — keeps the map populated until the quota is met
+    let want_waves = game
+        .level
+        .as_ref()
+        .map(|l| l.portal.is_none())
+        .unwrap_or(true);
+    if want_waves && game.time > game.next_wave && game.monsters.len() < 60 && game.player.hp > 0.0
+    {
+        game.next_wave = game.time + game.rng.range(11.0, 17.0);
         let a = game.rng.range(0.0, TAU);
         let d1 = game.rng.range(13.0, 17.0);
         let d2 = game.rng.range(13.0, 17.0);
-        let x = clamp(game.player.x + a.cos() * d1, 4.0, MAP_W as f32 - 4.0);
-        let y = clamp(game.player.y + a.sin() * d2, 4.0, MAP_H as f32 - 4.0);
+        let x = clamp(
+            game.player.x + a.cos() * d1,
+            4.0,
+            game.world.w as f32 - 4.0,
+        );
+        let y = clamp(
+            game.player.y + a.sin() * d2,
+            4.0,
+            game.world.h as f32 - 4.0,
+        );
         let deep = game.player.level >= 5;
         spawn_pack(game, x, y, deep);
     }
@@ -571,9 +852,12 @@ pub fn update(game: &mut Game, input: &Input, dt: f32, sheets: &Sheets) {
         let vx = game.rng.range(-0.3, 0.3);
         let vy = game.rng.range(-0.3, 0.3);
         let vz = game.rng.range(2.0, 5.0);
-        let col = *game
-            .rng
-            .pick(&[hex("#ff9a3c"), hex("#e0561f"), hex("#ffd27a")]);
+        let amb = game.world.ambient;
+        let col = *game.rng.pick(&[
+            hex("#ff9a3c"),
+            hex("#e0561f"),
+            shade(amb, 1.7),
+        ]);
         let ttl = game.rng.range(1.5, 3.0);
         game.particles.push(Particle {
             x,
@@ -601,6 +885,31 @@ pub fn update(game: &mut Game, input: &Input, dt: f32, sheets: &Sheets) {
 /// self-playing demo: aim at the nearest monster, circle-strafe, rotate skills
 pub fn demo_drive(game: &mut Game, input: &mut Input) {
     if game.player.hp <= 0.0 {
+        return;
+    }
+    // spend the points as they come, so the demo exercises the tree too
+    while game.player.points > 0 {
+        let t = crate::passives::tree();
+        let open: Vec<usize> = (0..t.nodes.len())
+            .filter(|i| t.reachable(&game.player.allocated, *i))
+            .collect();
+        let Some(pick) = (!open.is_empty()).then(|| *game.rng.pick(&open)) else {
+            break;
+        };
+        game.player.allocated[pick] = true;
+        game.player.points -= 1;
+        recalc_player(&mut game.player);
+    }
+    // once the way home is open, take it
+    if let Some((portx, porty)) = game.level.as_ref().and_then(|l| l.portal) {
+        let a = (porty - game.player.y).atan2(portx - game.player.x);
+        let sd = screen_dir(a.cos(), a.sin());
+        input.right = sd.0 > 0.15;
+        input.left = sd.0 < -0.15;
+        input.down = sd.1 > 0.15;
+        input.up = sd.1 < -0.15;
+        input.mx = sx_of(game, portx, porty);
+        input.my = sy_of(game, portx, porty);
         return;
     }
     let mut best: Option<(f32, f32)> = None;
@@ -744,13 +1053,14 @@ enum Draw {
     Player,
     Proj(usize),
     GroundFx(usize),
+    Portal,
 }
 
 pub fn render(
     g: &mut Renderer,
     game: &mut Game,
     sheets: &mut Sheets,
-    menu: &mut GearMenu,
+    panels: &mut Ui,
     input: &Input,
 ) {
     // shake offsets are rolled once per frame, before anything is placed
@@ -766,6 +1076,18 @@ pub fn render(
         0.0
     };
     sheets.ensure_player_sheet(&game.player.eq);
+
+    if game.state == GameState::Atlas {
+        atlas::draw(
+            &mut g.frame,
+            &game.atlas,
+            game.time,
+            game.cleared.as_deref(),
+        );
+        ui::draw(&mut g.frame, panels, game, sheets, input);
+        draw_cursor(&mut g.frame, game, input);
+        return;
+    }
 
     let c = &mut g.frame;
     c.fill(hex("#07060c"));
@@ -810,6 +1132,20 @@ pub fn render(
     }
     c.alpha = 1.0;
 
+    // ---- lingering ground: chilled patches left by vortex ----
+    for a in &game.ground {
+        let sx = sx_of(game, a.x, a.y);
+        let sy = sy_of(game, a.x, a.y);
+        if sx < -60.0 || sx > VIEW_WF + 60.0 {
+            continue;
+        }
+        c.alpha = clamp01(a.ttl / 2.0) * 0.30;
+        c.fill_ellipse(sx, sy, a.r * 32.0, a.r * 16.0, a.col);
+        c.alpha = clamp01(a.ttl / 2.0) * 0.55;
+        c.stroke_ellipse(sx, sy, a.r * 32.0, a.r * 16.0, 1.0, a.col);
+        c.alpha = 1.0;
+    }
+
     // ---- build the depth-sorted draw list ----
     let mut list: Vec<(f32, Draw)> = Vec::new();
 
@@ -838,6 +1174,9 @@ pub fn render(
         list.push((sy, Draw::Monster(i)));
     }
     list.push((sy_of(game, game.player.x, game.player.y), Draw::Player));
+    if let Some((px, py)) = game.level.as_ref().and_then(|l| l.portal) {
+        list.push((sy_of(game, px, py), Draw::Portal));
+    }
     for (i, pr) in game.projectiles.iter().enumerate() {
         let sx = sx_of(game, pr.x, pr.y);
         let sy = sy_of(game, pr.x, pr.y);
@@ -922,6 +1261,21 @@ pub fn render(
                             BlitOpts::new(),
                         );
                     }
+                    DropKind::Aura(id) => {
+                        // aura gems get the same sprite, tinted their own colour
+                        let gs = &sheets.gems[NGEMS + aura_index(id)];
+                        let fi = gs.frame_of(AnimId::A, d.t);
+                        blit(
+                            c,
+                            gs,
+                            AnimId::A,
+                            0,
+                            fi,
+                            sx,
+                            sy - 3.0 - bobv,
+                            BlitOpts::new(),
+                        );
+                    }
                     DropKind::HpOrb | DropKind::MpOrb => {
                         let o = if d.kind == DropKind::HpOrb {
                             &sheets.orb_hp
@@ -944,7 +1298,7 @@ pub fn render(
             Draw::Player => {
                 let p = &game.player;
                 let sx = sx_of(game, p.x, p.y);
-                let sy = sy_of(game, p.x, p.y);
+                let sy = sy_of(game, p.x, p.y) - p.z;
                 for ti in 0..game.player.trail.len() {
                     let (tx, ty, ttl) = {
                         let tr = &game.player.trail[ti];
@@ -959,7 +1313,11 @@ pub fn render(
                         ttl * 1.6,
                     );
                 }
-                draw_shadow(c, sx, sy - 1.0, 6.0, 3.0);
+                // the shadow stays on the ground while the exile is in the air
+                let gy = sy_of(game, p.x, p.y);
+                let shrink = 1.0 - clamp01(p.z / 40.0) * 0.5;
+                draw_shadow(c, sx, gy - 1.0, 6.0 * shrink, 3.0 * shrink);
+                draw_aura_glow(c, game, sx, sy);
                 draw_player_at(c, game, sheets, sx, sy, 1.0);
                 if let Some(bv) = &game.player.bv {
                     for i in 0..4 {
@@ -980,6 +1338,26 @@ pub fn render(
                             },
                         );
                     }
+                }
+                if game.player.cyc.is_some() {
+                    // a ring of motion around a spinning exile
+                    for i in 0..6 {
+                        let a = game.time * 16.0 + i as f32 * TAU / 6.0;
+                        c.alpha = 0.55;
+                        c.fill_rect(
+                            (sx + a.cos() * 22.0).round(),
+                            (sy - 12.0 + a.sin() * 11.0).round(),
+                            2.0,
+                            1.0,
+                            hex("#e8dcc0"),
+                        );
+                        c.alpha = 1.0;
+                    }
+                }
+            }
+            Draw::Portal => {
+                if let Some((px, py)) = game.level.as_ref().and_then(|l| l.portal) {
+                    draw_portal(c, game, sx_of(game, px, py), sy_of(game, px, py));
                 }
             }
             Draw::Proj(i) => {
@@ -1027,7 +1405,7 @@ pub fn render(
 
     // ---- lighting ----
     let light = &mut g.light;
-    light.fill(hex("#5b5880"));
+    light.fill(w.ambient);
     let p = &game.player;
     light.add_light(
         sx_of(game, p.x, p.y),
@@ -1052,7 +1430,7 @@ pub fn render(
         );
     }
     for d in &game.drops {
-        if matches!(d.kind, DropKind::Gem(_)) {
+        if matches!(d.kind, DropKind::Gem(_) | DropKind::Aura(_)) {
             light.add_light(
                 sx_of(game, d.x, d.y),
                 sy_of(game, d.x, d.y) - 4.0,
@@ -1089,6 +1467,14 @@ pub fn render(
             );
         }
     }
+    if let Some((px, py)) = game.level.as_ref().and_then(|l| l.portal) {
+        light.add_light(
+            sx_of(game, px, py),
+            sy_of(game, px, py) - 16.0,
+            70.0 + (game.time * 3.0).sin() * 8.0,
+            rgba(180, 110, 255, 0.75),
+        );
+    }
     g.frame.multiply_from(light);
 
     // ---- emissive / overlay effects (after lighting) ----
@@ -1099,17 +1485,87 @@ pub fn render(
     draw_floating_text(c, game);
     draw_vignette(c, &g.vignette, game);
     if game.state != GameState::Title {
-        if menu.open {
-            // the menu replaces the HUD while it is up
-            gearmenu::draw(c, menu, game, sheets, input.mx, input.my);
+        if panels.modal() {
+            ui::draw(c, panels, game, sheets, input);
         } else {
             draw_ui(c, game, sheets);
+            ui::draw(c, panels, game, sheets, input);
         }
         draw_cursor(c, game, input);
     } else {
         draw_title(c, game);
         draw_cursor(c, game, input);
     }
+}
+
+/// A ring of the colours of whatever auras are running, orbiting the exile.
+fn draw_aura_glow(c: &mut Canvas, game: &Game, sx: f32, sy: f32) {
+    let on: Vec<Rgba> = (0..NAURAS)
+        .filter(|i| game.player.auras[*i])
+        .map(|i| aura(AURA_ORDER[i]).color)
+        .collect();
+    if on.is_empty() {
+        return;
+    }
+    for (i, col) in on.iter().enumerate() {
+        let a = game.time * 1.4 + i as f32 * TAU / on.len() as f32;
+        let x = sx + a.cos() * 13.0;
+        let y = sy - 4.0 + a.sin() * 6.5;
+        c.alpha = 0.5 + 0.25 * (game.time * 5.0 + i as f32).sin();
+        c.fill_rect(x.round(), y.round(), 2.0, 2.0, *col);
+        c.alpha = 1.0;
+    }
+}
+
+/// The way home: a torn hole in the world with something purple behind it.
+fn draw_portal(c: &mut Canvas, game: &Game, sx: f32, sy: f32) {
+    let t = game.time;
+    c.alpha = 0.35;
+    c.fill_ellipse(sx, sy, 14.0, 6.0, hex("#3a1a5a"));
+    c.alpha = 1.0;
+    for i in 0..7 {
+        let k = i as f32 / 7.0;
+        let h = 34.0 * (1.0 - k * 0.15);
+        let wob = ((t * 2.4 + k * 6.0).sin()) * 1.6;
+        c.alpha = 0.20 + 0.55 * (1.0 - k);
+        c.stroke_ellipse(
+            sx + wob,
+            sy - 16.0,
+            10.0 * (1.0 - k * 0.55) + wob.abs(),
+            h * 0.5 * (1.0 - k * 0.4),
+            1.0,
+            if i % 2 == 0 {
+                hex("#c86bff")
+            } else {
+                hex("#8a3aa8")
+            },
+        );
+    }
+    c.alpha = 0.85;
+    c.fill_ellipse(sx, sy - 16.0, 4.0, 9.0, hex("#e0b8ff"));
+    c.alpha = 1.0;
+    // motes rising out of it
+    for i in 0..6 {
+        let k = (t * 0.7 + i as f32 * 0.19) % 1.0;
+        let a = i as f32 * 2.1 + t;
+        c.alpha = (1.0 - k) * 0.8;
+        c.fill_rect(
+            (sx + a.cos() * 8.0 * (1.0 - k)).round(),
+            (sy - k * 34.0).round(),
+            1.0,
+            1.0,
+            hex("#e0b8ff"),
+        );
+        c.alpha = 1.0;
+    }
+    c.text_s(
+        "RETURN",
+        sx,
+        sy - 42.0,
+        hex("#c86bff"),
+        1.0,
+        Align::Center,
+    );
 }
 
 fn draw_monster(c: &mut Canvas, game: &Game, sheets: &Sheets, mi: usize, sx: f32, sy: f32) {
@@ -1337,6 +1793,109 @@ fn draw_overlay_effects(c: &mut Canvas, game: &Game, sheets: &Sheets) {
                 );
                 c.alpha = 1.0;
             }
+            // --- the shapes a slam leaves on the ground ---
+            Effect::Shockwave {
+                x,
+                y,
+                t,
+                ttl,
+                r0,
+                r1,
+                col,
+            } => {
+                if *t < 0.0 {
+                    continue; // a staggered ring that has not started yet
+                }
+                let k = clamp01(t / ttl);
+                let r = lerp(*r0, *r1, k.powf(0.6));
+                let sx = sx_of(game, *x, *y);
+                let sy = sy_of(game, *x, *y);
+                c.alpha = (1.0 - k) * 0.9;
+                c.stroke_ellipse(sx, sy, r * 32.0, r * 16.0, 2.0, *col);
+                c.alpha = (1.0 - k) * 0.45;
+                c.stroke_ellipse(sx, sy, r * 32.0 - 4.0, r * 16.0 - 2.0, 1.0, hex("#f0e8d8"));
+                c.alpha = 1.0;
+            }
+            Effect::Spike { x, y, t, ttl, h, col } => {
+                // out fast, back slow
+                let k = clamp01(t / ttl);
+                let up = if k < 0.3 { k / 0.3 } else { 1.0 - (k - 0.3) / 0.7 };
+                let sx = sx_of(game, *x, *y).round();
+                let sy = sy_of(game, *x, *y).round();
+                let ht = h * up;
+                if ht < 1.0 {
+                    continue;
+                }
+                let dark = shade(*col, 0.55);
+                for i in 0..(ht as i32) {
+                    let f = i as f32 / ht;
+                    let half = (1.0 - f) * 3.5 + 0.5;
+                    c.fill_rect(sx - half, sy - i as f32, half * 2.0, 1.0, dark);
+                    c.fill_rect(sx - half + 1.0, sy - i as f32, half, 1.0, *col);
+                }
+                c.fill_rect(sx - 1.0, sy - ht, 2.0, 1.0, hex("#f0e8d8"));
+            }
+            Effect::Fissure {
+                x,
+                y,
+                ang,
+                len,
+                t,
+                ttl,
+                col,
+            } => {
+                let k = clamp01(t / ttl);
+                let reach = len * (k * 2.5).min(1.0);
+                c.alpha = (1.0 - k) * 0.9;
+                let mut pts: Vec<(f32, f32)> = Vec::new();
+                let steps = 8;
+                for s in 0..=steps {
+                    let f = s as f32 / steps as f32;
+                    let d = reach * f;
+                    let jitter = ((f * 9.0 + *x).sin()) * 0.22 * f;
+                    let wx = x + (ang + jitter).cos() * d;
+                    let wy = y + (ang + jitter).sin() * d;
+                    pts.push((sx_of(game, wx, wy), sy_of(game, wx, wy)));
+                }
+                c.stroke_polyline(&pts, 2.0, *col);
+                c.alpha = 1.0;
+            }
+            Effect::Bolt { x, y, t, ttl, col } => {
+                let k = clamp01(t / ttl);
+                let sx = sx_of(game, *x, *y);
+                let sy = sy_of(game, *x, *y);
+                let flick = (t * 60.0).floor() as u32;
+                let mut rnd = Mulberry32::new(flick.wrapping_mul(2654435761));
+                c.alpha = 1.0 - k * 0.7;
+                // a jagged column falling out of the top of the screen
+                let mut pts = vec![(sx, sy - 220.0)];
+                for s in 1..=7 {
+                    let f = s as f32 / 7.0;
+                    let jx = if s == 7 { 0.0 } else { (rnd.next() - 0.5) * 14.0 };
+                    pts.push((sx + jx, lerp(sy - 220.0, sy, f)));
+                }
+                c.stroke_polyline(&pts, 3.0, *col);
+                c.stroke_polyline(&pts, 1.0, hex("#ffffff"));
+                c.stroke_ellipse(sx, sy, 26.0 * (1.0 + k), 13.0 * (1.0 + k), 1.0, *col);
+                c.alpha = 1.0;
+            }
+            Effect::Ring { x, y, t, ttl, r, col } => {
+                let k = clamp01(t / ttl);
+                let sx = sx_of(game, *x, *y);
+                let sy = sy_of(game, *x, *y);
+                c.alpha = 0.4 + 0.4 * (game.time * 18.0).sin().abs();
+                c.stroke_ellipse(sx, sy, r * 32.0, r * 16.0, 1.0, *col);
+                c.alpha = 0.7;
+                c.stroke_ellipse(
+                    sx,
+                    sy,
+                    r * 32.0 * (1.0 - k),
+                    r * 16.0 * (1.0 - k),
+                    1.0,
+                    *col,
+                );
+                c.alpha = 1.0;
+            }
         }
     }
 }
@@ -1357,13 +1916,16 @@ fn draw_particles(c: &mut Canvas, game: &Game) {
 fn draw_loot_beams(c: &mut Canvas, game: &Game) {
     let p = &game.player;
     for d in &game.drops {
-        let DropKind::Gem(id) = d.kind else { continue };
+        let (col, name) = match d.kind {
+            DropKind::Gem(id) => (gem(id).color, gem(id).name),
+            DropKind::Aura(id) => (aura(id).color, aura(id).name),
+            _ => continue,
+        };
         let sx = sx_of(game, d.x, d.y);
         let sy = sy_of(game, d.x, d.y);
         if sx < -20.0 || sx > VIEW_WF + 20.0 {
             continue;
         }
-        let col = gem(id).color;
         c.alpha = 0.4 + (d.t * 4.0).sin() * 0.1;
         c.fill_rect_vgrad(
             (sx - 1.0).round(),
@@ -1377,7 +1939,7 @@ fn draw_loot_beams(c: &mut Canvas, game: &Game) {
         );
         c.alpha = 1.0;
         if dist(d.x, d.y, p.x, p.y) < 3.5 {
-            c.text_s(gem(id).name, sx, sy - 28.0, col, 1.0, Align::Center);
+            c.text_s(name, sx, sy - 28.0, col, 1.0, Align::Center);
         }
     }
 }
@@ -1446,6 +2008,12 @@ fn draw_vignette(c: &mut Canvas, vignette: &Canvas, game: &Game) {
     if p.hurt_t > 0.0 {
         c.alpha = p.hurt_t * 0.9;
         c.stroke_rect(3.0, 3.0, VIEW_WF - 6.0, VIEW_HF - 6.0, 6.0, hex("#a01818"));
+        c.alpha = 1.0;
+    }
+    // righteous fire tints the whole world the colour of what is burning you
+    if game.player.auras[aura_index(AuraId::RighteousFire)] {
+        c.alpha = 0.10 + 0.03 * (game.time * 3.0).sin();
+        c.fill_rect(0.0, 0.0, VIEW_WF, VIEW_HF, hex("#e0561f"));
         c.alpha = 1.0;
     }
 }
@@ -1524,6 +2092,22 @@ fn draw_ui(c: &mut Canvas, game: &Game, sheets: &Sheets) {
         hex("#16267a"),
         &format!("{}", p.mana.ceil() as i32),
     );
+    // energy shield rides on top of the life orb as a thin arc
+    if p.es_max > 0.0 {
+        c.alpha = 0.85;
+        c.stroke_circle(26.0, VIEW_HF - 26.0, 19.0, 1.0, hex("#1a2a4a"));
+        let frac = clamp01(p.es / p.es_max);
+        if frac > 0.0 {
+            c.fill_rect(
+                7.0,
+                VIEW_HF - 48.0,
+                (38.0 * frac).round(),
+                2.0,
+                hex("#6aa8ff"),
+            );
+        }
+        c.alpha = 1.0;
+    }
 
     // xp bar
     let xw = 170.0;
@@ -1575,7 +2159,7 @@ fn draw_ui(c: &mut Canvas, game: &Game, sheets: &Sheets) {
                     x + 1.0,
                     by + 1.0,
                     15.0,
-                    (15.0 * clamp01(cd / def.cd)).round(),
+                    (15.0 * clamp01(cd / def.cd.max(0.05))).round(),
                     rgba(8, 6, 14, 0.75),
                 );
             }
@@ -1626,6 +2210,23 @@ fn draw_ui(c: &mut Canvas, game: &Game, sheets: &Sheets) {
             c.alpha = 1.0;
         }
     }
+    // the auras that are running, next to the gear
+    let mut ax = 4.0 + 3.0 * 17.0 + 4.0;
+    for (i, id) in AURA_ORDER.iter().enumerate() {
+        if !p.auras[i] {
+            continue;
+        }
+        let d = aura(*id);
+        c.alpha = 0.25;
+        c.fill_rect(ax, 4.0, 15.0, 15.0, d.color);
+        c.alpha = 1.0;
+        c.blit(sheets.icon(d.key), (ax + 1.0) as i32, 5);
+        c.alpha = 0.8;
+        c.stroke_rect(ax + 0.5, 4.5, 14.0, 14.0, 1.0, d.color);
+        c.alpha = 1.0;
+        ax += 17.0;
+    }
+
     let wq = weapon_of(p);
     c.text_s(wq.name, 4.0, 22.0, TIER_COL[wq.tier], 1.0, Align::Left);
 
@@ -1651,6 +2252,63 @@ fn draw_ui(c: &mut Canvas, game: &Game, sheets: &Sheets) {
             c.fill_rect(4.0, 38.0, 28.0, 3.0, hex("#0a0810"));
             c.fill_rect(4.0, 38.0, rw, 3.0, hex("#c8a05a"));
             c.text_s("RELOAD", 36.0, 37.0, hex("#c8a05a"), 1.0, Align::Left);
+        }
+    }
+
+    // --- the map you are in, and how far through it you are ---
+    if let Some(l) = &game.level {
+        let bw = 128.0;
+        let bx = VIEW_WF / 2.0 - bw / 2.0;
+        c.text_s(
+            &format!("{}  -  TIER {}  -  {}", l.name, l.tier, biome(l.biome).name),
+            VIEW_WF / 2.0,
+            5.0,
+            hex("#c8b98a"),
+            1.0,
+            Align::Center,
+        );
+        let frac = clamp01(l.kills as f32 / l.goal as f32);
+        c.fill_rect(bx - 1.0, 14.0, bw + 2.0, 5.0, hex("#0a0810"));
+        c.fill_rect(bx, 15.0, bw, 3.0, hex("#2a2438"));
+        c.fill_rect(
+            bx,
+            15.0,
+            (bw * frac).round(),
+            3.0,
+            if l.portal.is_some() {
+                hex("#c86bff")
+            } else {
+                hex("#a83232")
+            },
+        );
+        c.text_s(
+            &if l.portal.is_some() {
+                "CLEARED - RETURN THROUGH THE PORTAL".to_string()
+            } else {
+                format!("{} / {} SLAIN", l.kills.min(l.goal), l.goal)
+            },
+            VIEW_WF / 2.0,
+            21.0,
+            if l.portal.is_some() {
+                hex("#c86bff")
+            } else {
+                hex("#6a6478")
+            },
+            1.0,
+            Align::Center,
+        );
+        // an arrow toward the portal once it is open and off screen
+        if let Some((portx, porty)) = l.portal {
+            let sx = sx_of(game, portx, porty);
+            let sy = sy_of(game, portx, porty);
+            if sx < 10.0 || sx > VIEW_WF - 10.0 || sy < 26.0 || sy > VIEW_HF - 40.0 {
+                let a = (sy - VIEW_HF / 2.0).atan2(sx - VIEW_WF / 2.0);
+                let ex = VIEW_WF / 2.0 + a.cos() * 90.0;
+                let ey = VIEW_HF / 2.0 + a.sin() * 60.0;
+                c.alpha = 0.5 + 0.4 * (game.time * 4.0).sin();
+                c.fill_rect(ex.round() - 2.0, ey.round() - 2.0, 5.0, 5.0, hex("#c86bff"));
+                c.alpha = 1.0;
+            }
         }
     }
 
@@ -1681,6 +2339,20 @@ fn draw_ui(c: &mut Canvas, game: &Game, sheets: &Sheets) {
         },
     );
 
+    // an unspent passive point is worth nagging about
+    if p.points > 0 {
+        c.alpha = 0.6 + 0.4 * (game.time * 3.0).sin();
+        c.text_s(
+            &format!("{} PASSIVE POINT{} - PRESS T", p.points, if p.points == 1 { "" } else { "S" }),
+            VIEW_WF / 2.0,
+            VIEW_HF - 78.0,
+            hex("#ffd24a"),
+            1.0,
+            Align::Center,
+        );
+        c.alpha = 1.0;
+    }
+
     if game.state == GameState::Dead {
         draw_dead_screen(c, game);
     }
@@ -1706,27 +2378,27 @@ fn draw_title(c: &mut Canvas, game: &Game) {
     c.text_s(
         "ASHEN EXILE",
         cx + 2.0,
-        52.0,
+        42.0,
         hex("#3a1414"),
         5.0,
         Align::Center,
     );
-    c.text_s("ASHEN EXILE", cx, 50.0, hex("#e05a3a"), 5.0, Align::Center);
+    c.text_s("ASHEN EXILE", cx, 40.0, hex("#e05a3a"), 5.0, Align::Center);
     c.text_s(
         "A GRIM TALE OF GEMS AND GRAVES",
         cx,
-        86.0,
+        76.0,
         hex("#9a8f7a"),
         1.0,
         Align::Center,
     );
     for (i, line) in [
-        "WASD - MOVE",
+        "WASD - MOVE          SPACE - DASH",
         "MOUSE - AIM AND ATTACK",
-        "Q E R F 1 2 3 - SKILL GEMS",
-        "SPACE - DASH      M - MUTE",
-        "WALK OVER GEAR TO EQUIP IT",
-        "G - GEAR TEST MENU",
+        "Q E F C 1 2 3 - SKILL GEMS",
+        "R - INVENTORY        G - GEM LIBRARY",
+        "T - PASSIVE TREE     P - CHARACTER SHEET",
+        "ESC - MENU           M - MUTE",
     ]
     .into_iter()
     .enumerate()
@@ -1734,16 +2406,16 @@ fn draw_title(c: &mut Canvas, game: &Game) {
         c.text_s(
             line,
             cx,
-            120.0 + i as f32 * 10.0,
+            104.0 + i as f32 * 10.0,
             hex("#c8b98a"),
             1.0,
             Align::Center,
         );
     }
     c.text_s(
-        "SLAY THE DAMNED. TAKE THEIR GEMS AND THEIR ARMS.",
+        "PICK A MAP OFF THE ATLAS. KILL YOUR QUOTA. TAKE THE PORTAL HOME.",
         cx,
-        184.0,
+        180.0,
         hex("#8a806c"),
         1.0,
         Align::Center,
@@ -1789,7 +2461,7 @@ fn draw_dead_screen(c: &mut Canvas, game: &Game) {
     );
     if ((game.time * 2.0).floor() as i64).rem_euclid(2) == 0 {
         c.text_s(
-            "PRESS ENTER TO RESURRECT",
+            "PRESS ENTER TO RETURN TO THE ATLAS",
             cx,
             150.0,
             hex("#ffd24a"),

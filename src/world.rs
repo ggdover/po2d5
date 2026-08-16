@@ -1,13 +1,13 @@
 // ---------------------------------------------------------------------------
-// world.rs — map generation: a ruined graveyard-plateau in perpetual dusk.
+// world.rs — map generation. Every level is one of the atlas biomes, and the
+// biome decides how big the ground is, what is standing on it, how much of it
+// is moss or blood, and what colour the light that falls on it is.
 // Tiles, props (with collision + torch lights), and blocking queries.
 // ---------------------------------------------------------------------------
 
+use crate::atlas::{biome, Biome};
 use crate::sprites::{PropKind, Sheets};
 use crate::util::*;
-
-pub const MAP_W: i32 = 72;
-pub const MAP_H: i32 = 72;
 
 pub struct Prop {
     pub kind: PropKind,
@@ -25,10 +25,18 @@ pub struct World {
     /// indices into `props`
     pub solids: Vec<usize>,
     pub lights: Vec<usize>,
+    /// what the level is lit by, straight off the biome
+    pub ambient: Rgba,
+    pub biome: Biome,
 }
 
 pub fn gen_world(rng: &mut Rng, sheets: &Sheets) -> World {
-    let (w, h) = (MAP_W, MAP_H);
+    gen_biome_world(rng, sheets, Biome::Moor)
+}
+
+pub fn gen_biome_world(rng: &mut Rng, sheets: &Sheets, b: Biome) -> World {
+    let def = biome(b);
+    let (w, h) = (def.size, def.size);
     let mut tiles = vec![0u8; (w * h) as usize];
     let mut rnd = Mulberry32::new((rng.f() * 1e9) as u32);
     let mut props: Vec<Prop> = Vec::new();
@@ -42,8 +50,9 @@ pub fn gen_world(rng: &mut Rng, sheets: &Sheets) -> World {
             1 + (rnd.next() * 5.0) as u8
         };
     }
-    // moss blobs (variants 6..7)
-    for _ in 0..34 {
+    // moss blobs (variants 6..7) — how many is the biome's business
+    let blobs = (34.0 * def.moss) as i32;
+    for _ in 0..blobs {
         let cx = rnd.next() * w as f32;
         let cy = rnd.next() * h as f32;
         let r = 2.0 + rnd.next() * 4.0;
@@ -67,27 +76,27 @@ pub fn gen_world(rng: &mut Rng, sheets: &Sheets) -> World {
     let clear_of_spawn = |x: f32, y: f32, d: f32| dist(x, y, cx0, cy0) > d;
 
     let add_prop = |props: &mut Vec<Prop>, kind: PropKind, x: f32, y: f32, rnd: &mut Mulberry32| {
-        let def = sheets.prop(kind);
+        let d = sheets.prop(kind);
         props.push(Prop {
             kind,
             x,
             y,
-            r: def.r,
+            r: d.r,
             flick: rnd.next() * 10.0,
         });
     };
 
     // ruin sites
     let mut sites: Vec<(f32, f32)> = Vec::new();
-    for _ in 0..9 {
+    for _ in 0..def.sites {
         let mut px2 = 0.0;
         let mut py2 = 0.0;
         let mut ok = false;
         let mut tries = 0;
         while !ok && tries < 60 {
             tries += 1;
-            px2 = 8.0 + rnd.next() * (w - 16) as f32;
-            py2 = 8.0 + rnd.next() * (h - 16) as f32;
+            px2 = 8.0 + rnd.next() * (w - 16).max(1) as f32;
+            py2 = 8.0 + rnd.next() * (h - 16).max(1) as f32;
             ok = clear_of_spawn(px2, py2, 9.0);
             for st in &sites {
                 if dist(px2, py2, st.0, st.1) < 13.0 {
@@ -99,7 +108,7 @@ pub fn gen_world(rng: &mut Rng, sheets: &Sheets) -> World {
             continue;
         }
         sites.push((px2, py2));
-        let kind = *rng.pick(&["circle", "graveyard", "grove", "circle", "graveyard"]);
+        let kind = *rng.pick(def.layouts);
         if kind == "circle" {
             let n = 4 + (rnd.next() * 3.0) as i32;
             let rr = 2.5 + rnd.next() * 1.5;
@@ -145,7 +154,7 @@ pub fn gen_world(rng: &mut Rng, sheets: &Sheets) -> World {
                 }
             }
         } else {
-            let n = 3 + (rnd.next() * 3.0) as i32;
+            let n = ((3.0 + rnd.next() * 3.0) * def.trees.max(0.4)) as i32;
             for _ in 0..n {
                 let (tx, ty) = (px2 + rnd.next() * 6.0 - 3.0, py2 + rnd.next() * 6.0 - 3.0);
                 add_prop(&mut props, PropKind::Tree, tx, ty, &mut rnd);
@@ -157,8 +166,8 @@ pub fn gen_world(rng: &mut Rng, sheets: &Sheets) -> World {
         }
     }
 
-    // scattered clutter
-    for _ in 0..46 {
+    // scattered clutter — biomes with more of it are the claustrophobic ones
+    for _ in 0..def.clutter {
         let x = 3.0 + rnd.next() * (w - 6) as f32;
         let y = 3.0 + rnd.next() * (h - 6) as f32;
         if !clear_of_spawn(x, y, 5.0) {
@@ -174,8 +183,18 @@ pub fn gen_world(rng: &mut Rng, sheets: &Sheets) -> World {
         ]);
         add_prop(&mut props, kind, x, y, &mut rnd);
     }
+    // extra trees where the biome is wooded
+    let extra_trees = (def.trees * 12.0) as i32;
+    for _ in 0..extra_trees {
+        let x = 3.0 + rnd.next() * (w - 6) as f32;
+        let y = 3.0 + rnd.next() * (h - 6) as f32;
+        if !clear_of_spawn(x, y, 6.0) {
+            continue;
+        }
+        add_prop(&mut props, PropKind::Tree, x, y, &mut rnd);
+    }
     // lone torches to navigate by
-    for _ in 0..22 {
+    for _ in 0..def.torches {
         let x = 4.0 + rnd.next() * (w - 8) as f32;
         let y = 4.0 + rnd.next() * (h - 8) as f32;
         if !clear_of_spawn(x, y, 5.0) {
@@ -184,10 +203,11 @@ pub fn gen_world(rng: &mut Rng, sheets: &Sheets) -> World {
         add_prop(&mut props, PropKind::Torch, x, y, &mut rnd);
     }
     // random blood stains
-    for _ in 0..30 {
+    let stains = (30.0 * def.blood) as i32;
+    for _ in 0..stains {
         let y = (rnd.next() * h as f32) as i32;
         let x = (rnd.next() * w as f32) as i32;
-        tiles[(y * w + x) as usize] = 8 + (rnd.next() * 2.0) as u8;
+        tiles[(y.clamp(0, h - 1) * w + x.clamp(0, w - 1)) as usize] = 8 + (rnd.next() * 2.0) as u8;
     }
 
     let solids = props
@@ -210,6 +230,8 @@ pub fn gen_world(rng: &mut Rng, sheets: &Sheets) -> World {
         props,
         solids,
         lights,
+        ambient: def.ambient,
+        biome: b,
     }
 }
 
