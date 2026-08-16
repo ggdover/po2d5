@@ -110,6 +110,23 @@ river get one cut clean across the map with three plank bridges over it. The
 generator floods from the entrance afterwards and guarantees the exit is
 reachable, driving a bridged road through if a river ever cut the map in two.
 
+### There is no edge of the world
+
+Everywhere you cannot walk is landscape, not void. The solid tiles of a map and
+everything past its border are drawn as one continuous raised plateau of the
+biome's own rock, and the deep parts of it — anything a full tile away from
+somewhere walkable — are covered in the biome's own scenery: saguaro and mesa
+boulders in the desert, snow conifers and ice spikes in the frozen waste,
+obsidian and charred trunks in the caldera, canopy in the jungle, glowing caps
+and coral on the shore. So the reason you cannot go that way is something you
+can see.
+
+None of that is stored: the scenery beyond the map has no tiles to hang off, so
+it comes from a hash of the tile coordinate and the world's seed, which makes it
+free, infinite and the same every frame. Blocks whose faces are hidden behind
+other blocks are drawn top-face-only, which is what keeps a screen that is
+mostly plateau cheap.
+
 ## The area map
 
 Maps are mazes now, so there is a plan of one in the top-right corner showing
@@ -326,6 +343,10 @@ The JS build's `?query` flags, as command line arguments:
 - `--biome <short>` — force every atlas node to one biome, so a screenshot can
   be aimed at it: `moor crypt grove desert frost magma jungle lumen ruins marsh
   peak salt fungal`
+- `--fps <n>` — render `n` frames with vsync off, print the frame time and quit.
+  The renderer is a CPU rasteriser, so this is the only honest way to find out
+  what a change to it cost. A busy volcanic map runs about 8.5 ms/frame against
+  a 16.7 ms budget.
 
 ## How it is put together
 

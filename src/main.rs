@@ -44,7 +44,9 @@ use bevy::image::ImagePlugin;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{save_to_disk, Screenshot};
-use bevy::window::{CursorOptions, MonitorSelection, PrimaryWindow, WindowMode, WindowResolution};
+use bevy::window::{
+    CursorOptions, MonitorSelection, PresentMode, PrimaryWindow, WindowMode, WindowResolution,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -88,6 +90,8 @@ struct Flags {
     ui: Option<String>,
     /// force every atlas node to one biome, so a screenshot can be aimed at it
     biome: Option<String>,
+    /// render for N frames, print the frame time, and quit
+    fps: u32,
 }
 
 fn parse_flags() -> Flags {
@@ -127,6 +131,7 @@ fn parse_flags() -> Flags {
             "fullscreen" => f.fullscreen = true,
             "ui" => f.ui = next_value(&mut i),
             "biome" => f.biome = next_value(&mut i),
+            "fps" => f.fps = next_value(&mut i).and_then(|v| v.parse().ok()).unwrap_or(600),
             _ => {}
         }
         i += 1;
@@ -235,6 +240,13 @@ fn main() {
                         } else {
                             WindowMode::Windowed
                         },
+                        // the probe wants to know what a frame really costs, and
+                        // vsync would only ever answer "one refresh"
+                        present_mode: if flags.fps > 0 {
+                            PresentMode::AutoNoVsync
+                        } else {
+                            PresentMode::AutoVsync
+                        },
                         ..default()
                     }),
                     primary_cursor_options: Some(CursorOptions {
@@ -263,6 +275,7 @@ fn main() {
                 play_queued_sfx,
                 sync_state,
                 screenshot_and_exit,
+                fps_probe,
             )
                 .chain(),
         )
@@ -741,6 +754,36 @@ fn sync_state(
 }
 
 /// `--shot out.png` renders a few frames, saves one and quits — headless QA.
+/// `--fps N` renders N frames, reports how long they took, and quits. The
+/// renderer is a CPU rasteriser, so this is the only honest way to find out
+/// what a change to it cost.
+fn fps_probe(
+    flags: Res<Flags>,
+    time: Res<Time>,
+    mut frames: Local<u32>,
+    mut total: Local<f32>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    if flags.fps == 0 {
+        return;
+    }
+    *frames += 1;
+    // the first handful of frames carry startup costs that are not the renderer
+    if *frames > 10 {
+        *total += time.delta_secs();
+    }
+    if *frames >= flags.fps + 10 {
+        let avg = *total / flags.fps as f32;
+        println!(
+            "{} frames: {:.2} ms/frame, {:.0} fps",
+            flags.fps,
+            avg * 1000.0,
+            1.0 / avg
+        );
+        exit.write(AppExit::Success);
+    }
+}
+
 fn screenshot_and_exit(
     flags: Res<Flags>,
     mut frames: Local<u32>,

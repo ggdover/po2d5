@@ -87,6 +87,57 @@ pub struct World {
     /// where you come in, and where the way out opens
     pub entrance: (f32, f32),
     pub exit: (f32, f32),
+    /// seeds the scenery standing on the solid ground, including the ground
+    /// beyond the map's edge, which has no tiles to hang anything off
+    pub edge_seed: u32,
+}
+
+/// True for anything the exile can never stand on — the walls of the map, and
+/// everything outside it. What the view beyond the edge is built from.
+#[inline]
+pub fn is_solid(w: &World, x: i32, y: i32) -> bool {
+    w.cell(x, y) == Cell::Wall
+}
+
+/// A stable per-tile roll, so the scenery beyond the map is the same every
+/// frame without a tile to store it in.
+#[inline]
+pub fn tile_hash(seed: u32, x: i32, y: i32) -> u32 {
+    let mut h = seed
+        ^ (x as u32).wrapping_mul(0x9E37_79B1)
+        ^ (y as u32).wrapping_mul(0x85EB_CA77);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2545_F491);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0x27D4_EB2F);
+    h ^ (h >> 16)
+}
+
+/// What is standing on one tile of solid ground, if anything. Only the deep
+/// solid ground gets scenery: a tile that touches somewhere walkable stays
+/// clear, so nothing ever hangs over a corridor you are fighting in.
+pub fn edge_prop(w: &World, def: &crate::atlas::BiomeDef, x: i32, y: i32) -> Option<PropKind> {
+    if def.edge.is_empty() {
+        return None;
+    }
+    for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+        if !is_solid(w, x + dx, y + dy) {
+            return None;
+        }
+    }
+    let h = tile_hash(w.edge_seed, x, y);
+    if h % 1000 >= def.edge_density {
+        return None;
+    }
+    let total: f32 = def.edge.iter().map(|(_, k)| *k).sum();
+    let mut roll = ((h >> 10) % 4096) as f32 / 4096.0 * total;
+    for (kind, weight) in def.edge {
+        if roll < *weight {
+            return Some(*kind);
+        }
+        roll -= *weight;
+    }
+    Some(def.edge[0].0)
 }
 
 impl World {
@@ -560,6 +611,7 @@ pub fn gen_biome_world(rng: &mut Rng, sheets: &Sheets, b: Biome) -> World {
         rooms,
         entrance: (ex as f32 + 0.5, ey as f32 + 0.5),
         exit: (xx as f32 + 0.5, xy as f32 + 0.5),
+        edge_seed: (rnd.next() * 1e9) as u32 | 1,
     }
 }
 

@@ -14,7 +14,9 @@ use crate::sprites::*;
 use crate::state::*;
 use crate::ui::{self, Ui};
 use crate::util::*;
-use crate::world::{gen_biome_world, gen_world, nearest_open, try_move, Cell};
+use crate::world::{
+    edge_prop, gen_biome_world, gen_world, is_solid, nearest_open, try_move, Cell,
+};
 
 // --- input ------------------------------------------------------------------
 
@@ -991,7 +993,11 @@ pub fn sy_of(game: &Game, wx: f32, wy: f32) -> f32 {
 /// The rectangle of tiles that could possibly be on screen. Maps run to 88x88
 /// now, and walking all 7,700 of them twice a frame to find the few hundred
 /// that are visible is work for nothing.
-fn visible_tiles(game: &Game, w: &crate::world::World) -> (i32, i32, i32, i32) {
+///
+/// It is deliberately *not* clamped to the map: everything outside the map is
+/// solid ground too, and drawing it is what keeps the horizon from being a
+/// black void.
+fn visible_tiles(game: &Game, _w: &crate::world::World) -> (i32, i32, i32, i32) {
     let m = 48.0;
     let mut x0 = f32::MAX;
     let mut x1 = f32::MIN;
@@ -1013,10 +1019,10 @@ fn visible_tiles(game: &Game, w: &crate::world::World) -> (i32, i32, i32, i32) {
         y1 = y1.max(wy);
     }
     (
-        (x0.floor() as i32 - 1).max(0),
-        (x1.ceil() as i32 + 1).min(w.w - 1),
-        (y0.floor() as i32 - 1).max(0),
-        (y1.ceil() as i32 + 1).min(w.h - 1),
+        x0.floor() as i32 - 1,
+        x1.ceil() as i32 + 1,
+        y0.floor() as i32 - 1,
+        y1.ceil() as i32 + 1,
     )
 }
 
@@ -1157,18 +1163,20 @@ pub fn render(
         return;
     }
 
-    let c = &mut g.frame;
-    c.fill(hex("#07060c"));
-
     let w = &game.world;
+    let bdef = biome(w.biome);
+    let c = &mut g.frame;
+    // the backdrop is the biome's own rock, so any sliver the terrain does not
+    // cover still belongs to the place you are standing in
+    c.fill(shade(bdef.wall_side, 0.55));
 
     // ---- ground and liquid ----
     let ground = sheets.ground(w.biome);
     let liquid = sheets.liquid(w.biome);
     let lframe = ((game.time * 5.0) as usize) % liquid.len();
     let (vx0, vx1, vy0, vy1) = visible_tiles(game, w);
-    for ty in vy0..=vy1 {
-        for tx in vx0..=vx1 {
+    for ty in vy0.max(0)..=vy1.min(w.h - 1) {
+        for tx in vx0.max(0)..=vx1.min(w.w - 1) {
             let sx = sx_of(game, tx as f32, ty as f32);
             let sy = sy_of(game, tx as f32, ty as f32);
             if sx < -34.0 || sx > VIEW_WF + 2.0 || sy < -18.0 || sy > VIEW_HF + 2.0 {
@@ -1225,21 +1233,18 @@ pub fn render(
     // ---- build the depth-sorted draw list ----
     let mut list: Vec<(f32, Draw)> = Vec::new();
 
-    // a wall block only needs drawing if something can see a face of it
+    // Every solid tile in view, in the map or beyond it. Nothing is skipped for
+    // being surrounded: all the blocks are the same height, so their top faces
+    // tile into one continuous plateau, and leaving the middle out punches holes
+    // of black through it.
     for ty in vy0..=vy1 {
         for tx in vx0..=vx1 {
-            if w.cells[(ty * w.w + tx) as usize] != Cell::Wall {
+            if !is_solid(w, tx, ty) {
                 continue;
             }
             let sx = sx_of(game, tx as f32, ty as f32);
             let sy = sy_of(game, tx as f32, ty as f32);
-            if sx < -40.0 || sx > VIEW_WF + 40.0 || sy < -50.0 || sy > VIEW_HF + 40.0 {
-                continue;
-            }
-            let buried = (-1..=1).all(|dy| {
-                (-1..=1).all(|dx| w.cell(tx + dx, ty + dy) == Cell::Wall)
-            });
-            if buried {
+            if sx < -40.0 || sx > VIEW_WF + 40.0 || sy < -56.0 || sy > VIEW_HF + 40.0 {
                 continue;
             }
             list.push((sy_of(game, tx as f32 + 0.5, ty as f32 + 0.5), Draw::Wall(tx, ty)));
@@ -1299,11 +1304,29 @@ pub fn render(
         match *it {
             Draw::Wall(tx, ty) => {
                 let art = sheets.wall(w.biome);
-                c.blit(
-                    &art.img,
-                    (sx_of(game, tx as f32, ty as f32) - art.ax).round() as i32,
-                    (sy_of(game, tx as f32, ty as f32) - art.ay).round() as i32,
-                );
+                let bx = (sx_of(game, tx as f32, ty as f32) - art.ax).round() as i32;
+                let by = (sy_of(game, tx as f32, ty as f32) - art.ay).round() as i32;
+                // if everything in front of this block is solid too, its two
+                // faces are hidden and only the top is worth drawing
+                let faces_hidden = is_solid(w, tx + 1, ty)
+                    && is_solid(w, tx, ty + 1)
+                    && is_solid(w, tx + 1, ty + 1);
+                if faces_hidden {
+                    c.blit_region(&art.img, 0, 0, 32, 16, bx, by);
+                } else {
+                    c.blit(&art.img, bx, by);
+                }
+                // and whatever grows on the high ground
+                if let Some(kind) = edge_prop(w, bdef, tx, ty) {
+                    let d = sheets.prop(kind);
+                    let px = sx_of(game, tx as f32 + 0.5, ty as f32 + 0.5);
+                    let py = sy_of(game, tx as f32 + 0.5, ty as f32 + 0.5) - WALL_H as f32;
+                    c.blit(
+                        &d.art.img,
+                        (px - d.art.ax).round() as i32,
+                        (py - d.art.ay).round() as i32,
+                    );
+                }
             }
             Draw::Prop(i) => {
                 let pr = &w.props[i];
@@ -1523,8 +1546,8 @@ pub fn render(
     // lava and glowing shallows light the room they are in
     if let Some((lr, lcol)) = bd.liquid.light() {
         let (vx0, vx1, vy0, vy1) = visible_tiles(game, w);
-        for ty in vy0..=vy1 {
-            for tx in vx0..=vx1 {
+        for ty in vy0.max(0)..=vy1.min(w.h - 1) {
+            for tx in vx0.max(0)..=vx1.min(w.w - 1) {
                 if w.cells[(ty * w.w + tx) as usize] != Cell::Liquid {
                     continue;
                 }
@@ -2469,19 +2492,6 @@ fn draw_ui(c: &mut Canvas, game: &Game, sheets: &Sheets) {
             1.0,
             Align::Center,
         );
-        // an arrow toward the portal once it is open and off screen
-        if let Some((portx, porty)) = l.portal {
-            let sx = sx_of(game, portx, porty);
-            let sy = sy_of(game, portx, porty);
-            if sx < 10.0 || sx > VIEW_WF - 10.0 || sy < 26.0 || sy > VIEW_HF - 40.0 {
-                let a = (sy - VIEW_HF / 2.0).atan2(sx - VIEW_WF / 2.0);
-                let ex = VIEW_WF / 2.0 + a.cos() * 90.0;
-                let ey = VIEW_HF / 2.0 + a.sin() * 60.0;
-                c.alpha = 0.5 + 0.4 * (game.time * 4.0).sin();
-                c.fill_rect(ex.round() - 2.0, ey.round() - 2.0, 5.0, 5.0, hex("#c86bff"));
-                c.alpha = 1.0;
-            }
-        }
     }
 
     // dash indicator
