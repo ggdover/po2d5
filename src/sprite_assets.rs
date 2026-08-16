@@ -1203,6 +1203,9 @@ impl AnimId {
         match self {
             AnimId::Idle => "idle",
             AnimId::Run => "run",
+            AnimId::RunBack => "run_back",
+            AnimId::RunSideL => "run_side_l",
+            AnimId::RunSideR => "run_side_r",
             AnimId::Melee => "melee",
             AnimId::Cast => "cast",
             AnimId::Slam => "slam",

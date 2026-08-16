@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // tree_ui.rs — drawing and driving the passive skill tree (press T; it opens
 // on its own every time you level up, because there is a point burning a hole
-// in your pocket).
+// in your pocket, and closes itself again the moment the point is spent).
 //
 // Drag it about with the left mouse button held; a press that does not move
 // is a click, and a click on a node touching one you already own takes it.
@@ -114,6 +114,8 @@ pub fn click(view: &mut TreeView, game: &mut Game, mx: f32, my: f32) {
             n.kind.col()
         },
     );
+    // the point is spent, so get out of the way and back to the fight
+    view.open = false;
 }
 
 pub fn draw(c: &mut Canvas, view: &mut TreeView, game: &Game, mx: f32, my: f32) {

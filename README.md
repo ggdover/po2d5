@@ -19,6 +19,7 @@ port is measured against (see **Parity** below).
 
 ```
 cargo run --release
+cargo test          # the handful of things worth pinning down
 ```
 
 ## Controls
@@ -173,6 +174,9 @@ build rather than a menu. Drag it about by holding the left mouse button — a
 press that does not move is a click, so the same button pans and allocates —
 and the button in the corner switches between the two zoom levels.
 
+Spending the point closes the tree and puts you straight back in the fight,
+since that is the only reason it opened.
+
 Everything on the tree feeds the same stat block the character sheet prints and
 the damage code reads, so `+35% SLAM DAMAGE` really does make Earthshatter hit
 harder, and `+140 ARMOUR` really does make big hits glance off.
@@ -203,6 +207,26 @@ haft. The rarer, harder-hitting version of a class swings a visibly bigger bit
 or ball and drags a fatter arc behind it, so a Carnage Cleaver reads as heavy
 next to a Rusted Woodaxe rather than just being the same shape in another
 colour.
+
+### How the exile moves
+
+The exile faces wherever the mouse is, so where they are *travelling* is a
+separate thing from where they are looking, and the walk shows it. There are
+four gaits, picked from the angle between the aim and the `WASD` direction:
+
+| Movement, relative to the aim | Gait |
+|-------------------------------|------|
+| within 67.5 degrees | run — long stride along the facing, leaning into it |
+| more than 112.5 degrees off | backpedal — short wary steps that never get ahead of the hips, weight back, guard up |
+| the 90 degrees either side | side-step — feet crossing and widening across the facing, body leaning into the travel |
+
+Each is a real baked animation in all eight facings, so backing away from
+something while still pointing a crossbow at it looks like backing away, and
+circling a pack looks like circling it. The two side-steps are true mirrors of
+each other: the same cycle with its sign flipped.
+
+The legs are posed from two axes now — along the facing, and across it — which
+is what a side-step needs and what the old single-axis pose could not express.
 
 ### The library
 

@@ -425,6 +425,28 @@ fn update_auras(game: &mut Game, dt: f32) {
     }
 }
 
+
+/// Which gait to play. The exile faces wherever the mouse is, so the direction
+/// they are actually travelling is a separate thing: running at what you are
+/// aiming at is a run, away from it is a backpedal, and across it is a
+/// side-step. Only a near-square 90 degrees counts as a side-step — anything
+/// more forward than that reads better as a run.
+fn gait(aim: f32, mvx: f32, mvy: f32) -> AnimId {
+    let rel = ang_diff(mvy.atan2(mvx), aim);
+    let a = rel.abs();
+    if a < 1.178 {
+        // within 67.5 degrees of the way you are looking
+        AnimId::Run
+    } else if a > 1.963 {
+        // more than 112.5 degrees off it
+        AnimId::RunBack
+    } else if rel > 0.0 {
+        AnimId::RunSideR
+    } else {
+        AnimId::RunSideL
+    }
+}
+
 fn update_player(game: &mut Game, input: &Input, dt: f32) {
     if game.player.hp <= 0.0 {
         return;
@@ -589,7 +611,7 @@ fn update_player(game: &mut Game, input: &Input, dt: f32) {
             p.y = y;
             p.run_t += dt;
             if p.lock <= 0.0 {
-                p.anim = AnimId::Run;
+                p.anim = gait(p.aim, wv.0, wv.1);
             }
         } else if game.player.lock <= 0.0 {
             game.player.anim = AnimId::Idle;
@@ -1081,7 +1103,12 @@ fn draw_player_at(g: &mut Canvas, game: &Game, sheets: &Sheets, sx: f32, sy: f32
     let sheet = sheets.player(&p.eq); // cached per gear combination
     let (anim, a) = sheet.anim_or_idle(p.anim);
     let tv = if a.looping {
-        if anim == AnimId::Run {
+        // every gait is driven by distance travelled, so the legs stop when the
+        // exile does rather than cycling on the spot
+        if matches!(
+            anim,
+            AnimId::Run | AnimId::RunBack | AnimId::RunSideL | AnimId::RunSideR
+        ) {
             p.run_t
         } else {
             game.time
@@ -2667,4 +2694,43 @@ pub fn draw_sheet_debug(g: &mut Renderer, game: &Game, sheets: &Sheets) {
     c.blit(&sheets.fx(FxKind::Explosion).img, x, 4);
     c.blit(&sheets.fx(FxKind::FrostNova).img, x, 60);
     c.blit(&sheets.fx(FxKind::SlamDust).img, x, 140);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Aiming east, the gait should follow where the feet are actually going.
+    #[test]
+    fn gait_follows_movement_relative_to_aim() {
+        let e = 0.0; // aiming along world +x
+        let d = std::f32::consts::FRAC_1_SQRT_2;
+        assert_eq!(gait(e, 1.0, 0.0), AnimId::Run, "straight at it");
+        assert_eq!(gait(e, d, d), AnimId::Run, "45 degrees off still reads forward");
+        assert_eq!(gait(e, d, -d), AnimId::Run);
+        assert_eq!(gait(e, -1.0, 0.0), AnimId::RunBack, "straight away from it");
+        assert_eq!(gait(e, -d, d), AnimId::RunBack, "135 degrees off reads backward");
+        assert_eq!(gait(e, -d, -d), AnimId::RunBack);
+        assert_eq!(gait(e, 0.0, 1.0), AnimId::RunSideR, "square across it");
+        assert_eq!(gait(e, 0.0, -1.0), AnimId::RunSideL);
+    }
+
+    /// And the same holds whichever way the exile happens to be looking.
+    #[test]
+    fn gait_is_the_same_in_every_facing() {
+        for i in 0..8 {
+            let aim = i as f32 * TAU / 8.0;
+            for (dx, dy, want) in [
+                (1.0f32, 0.0f32, AnimId::Run),
+                (-1.0, 0.0, AnimId::RunBack),
+                (0.0, 1.0, AnimId::RunSideR),
+                (0.0, -1.0, AnimId::RunSideL),
+            ] {
+                // rotate the movement into this facing
+                let (c, s) = (aim.cos(), aim.sin());
+                let (mx, my) = (dx * c - dy * s, dx * s + dy * c);
+                assert_eq!(gait(aim, mx, my), want, "facing {i}");
+            }
+        }
+    }
 }

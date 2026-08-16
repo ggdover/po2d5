@@ -23,7 +23,13 @@ pub const OUTLINE_COL: Rgba = hex("#0b0a13");
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AnimId {
     Idle,
+    /// running the way you are facing
     Run,
+    /// backpedalling, and side-stepping either way, for when the mouse points
+    /// somewhere other than where your feet are taking you
+    RunBack,
+    RunSideL,
+    RunSideR,
     Melee,
     Cast,
     Slam,
@@ -490,9 +496,12 @@ pub fn actor_def(kind: ActorKind) -> ActorDef {
     }
 }
 
-const PLAYER_ANIMS: [(AnimId, usize, f32, bool); 8] = [
+const PLAYER_ANIMS: [(AnimId, usize, f32, bool); 11] = [
     (AnimId::Idle, 4, 6.0, true),
     (AnimId::Run, 8, 14.0, true),
+    (AnimId::RunBack, 8, 12.0, true),
+    (AnimId::RunSideL, 8, 13.0, true),
+    (AnimId::RunSideR, 8, 13.0, true),
     (AnimId::Melee, 5, 16.0, false),
     (AnimId::Cast, 5, 12.0, false),
     (AnimId::Slam, 6, 12.0, false),
@@ -540,10 +549,15 @@ pub struct WpnPose {
 
 pub struct Pose {
     pub feet: [(f32, f32); 2],
+    /// how far each foot is placed across the facing rather than along it —
+    /// what makes a side-step look like one
+    pub feet_side: [f32; 2],
     pub hands: [Hand; 2],
     pub bob: f32,
     pub crouch: f32,
     pub lean: f32,
+    /// the torso leaning across the facing, into a side-step
+    pub lean_side: f32,
     pub wpn: Option<WpnPose>,
     pub smear: f32,
     pub glow: f32,
@@ -556,10 +570,12 @@ pub struct Pose {
 pub fn actor_pose(def: &ActorDef, anim: AnimId, t: f32, f: usize) -> Pose {
     let mut p = Pose {
         feet: [(0.0, 0.0), (0.0, 0.0)],
+        feet_side: [0.0, 0.0],
         hands: [hand(0.0, 1.0, 3.5), hand(0.0, 1.0, 3.5)],
         bob: 0.0,
         crouch: 0.0,
         lean: 0.0,
+        lean_side: 0.0,
         wpn: None,
         smear: 0.0,
         glow: 0.0,
@@ -640,6 +656,99 @@ pub fn actor_pose(def: &ActorDef, anim: AnimId, t: f32, f: usize) -> Pose {
                     fwd: 3.0,
                     side: 0.8,
                     rise: 1.0 - ph.sin().abs() * 0.5,
+                    draw: xbow_draw,
+                    ..Default::default()
+                });
+            }
+        }
+        AnimId::RunBack => {
+            // Backpedalling: short, wary steps that never get out in front of
+            // the body, weight kept behind, and the guard held up because the
+            // thing you are retreating from is still in your face.
+            let ph = t * TAU;
+            let spd = if def.hunch { 0.8 } else { 1.0 };
+            // both feet stay behind the hips through the whole cycle, which is
+            // what stops it reading as a forward run played in reverse
+            p.feet[0] = (-ph.sin() * 2.4 * spd - 1.3, ph.cos().max(0.0) * 1.5);
+            p.feet[1] = (
+                -(ph + PI).sin() * 2.4 * spd - 1.3,
+                (ph + PI).cos().max(0.0) * 1.5,
+            );
+            p.bob = -ph.sin().abs() * 0.9;
+            p.lean = -2.4;
+            if def.arms_forward {
+                p.hands = [
+                    hand(2.4 + ph.sin() * 0.5, 0.6, 5.5),
+                    hand(2.8 - ph.sin() * 0.5, 0.6, 5.0),
+                ];
+            } else {
+                p.hands = [
+                    hand(0.6 - (ph + PI).sin() * 1.4, 1.2, 4.6),
+                    hand(0.6 - ph.sin() * 1.4, 1.2, 4.6),
+                ];
+            }
+            if hafted {
+                p.wpn = Some(WpnPose {
+                    sw: -0.18 + ph.sin() * 0.06,
+                    fwd: 2.4,
+                    side: 0.6,
+                    rise: 1.4 - ph.sin().abs() * 0.4,
+                    two: true,
+                    ..Default::default()
+                });
+            }
+            if ranged {
+                p.wpn = Some(WpnPose {
+                    fwd: 2.6,
+                    side: 1.0,
+                    rise: 1.4 - ph.sin().abs() * 0.3,
+                    draw: xbow_draw,
+                    ..Default::default()
+                });
+            }
+        }
+        AnimId::RunSideL | AnimId::RunSideR => {
+            // Side-stepping: the feet cross and uncross across the facing
+            // instead of swinging along it, and the body leans into the travel.
+            // `dir` is +1 for the side the perpendicular axis points at.
+            let dir = if anim == AnimId::RunSideR { 1.0 } else { -1.0 };
+            let ph = t * TAU;
+            let spd = if def.hunch { 0.8 } else { 1.0 };
+            // Both feet travel the same axis half a cycle apart, so they widen,
+            // cross and widen again — a side-step, not a march. Keeping the
+            // amplitude equal and only flipping the sign makes the two
+            // directions true mirrors of each other.
+            p.feet_side[0] = ph.sin() * 3.4 * spd * dir;
+            p.feet_side[1] = (ph + PI).sin() * 3.4 * spd * dir;
+            p.feet[0] = (-0.4 + ph.cos() * 0.6, ph.cos().max(0.0) * 1.7);
+            p.feet[1] = (-0.4 - ph.cos() * 0.6, (ph + PI).cos().max(0.0) * 1.7);
+            p.bob = -ph.sin().abs() * 1.1;
+            p.lean = 0.3;
+            p.lean_side = 1.7 * dir;
+            // the trailing arm counterweights the lead one across the body
+            if def.arms_forward {
+                p.hands = [hand(2.8, 0.5 + ph.sin() * 0.8, 5.5), hand(3.0, 0.5 - ph.sin() * 0.8, 5.0)];
+            } else {
+                p.hands = [
+                    hand(0.4, 1.0 + ph.sin() * 1.6 * dir, 4.2),
+                    hand(0.4, 1.0 - ph.sin() * 1.6 * dir, 4.2),
+                ];
+            }
+            if hafted {
+                p.wpn = Some(WpnPose {
+                    sw: ph.sin() * 0.08,
+                    fwd: 2.8,
+                    side: 0.2 + 0.7 * dir,
+                    rise: 0.6 - ph.sin().abs() * 0.4,
+                    two: true,
+                    ..Default::default()
+                });
+            }
+            if ranged {
+                p.wpn = Some(WpnPose {
+                    fwd: 3.0,
+                    side: 0.8 + 0.5 * dir,
+                    rise: 1.0 - ph.sin().abs() * 0.4,
                     draw: xbow_draw,
                     ..Default::default()
                 });
@@ -1214,9 +1323,10 @@ pub fn draw_actor_frame(
     let crouch = p.crouch;
     let bob = p.bob;
     let hunch = if def.hunch { 2.0 } else { 0.0 };
-    let hip_y = ay - 8.0 + crouch;
-    let sh_y = ay - 13.0 + crouch + bob + hunch;
-    let cx = ax + fx * p.lean;
+    let rside = -fy * p.lean_side;
+    let hip_y = ay - 8.0 + crouch + fx * p.lean_side * 0.5;
+    let sh_y = ay - 13.0 + crouch + bob + hunch + fx * p.lean_side;
+    let cx = ax + fx * p.lean + rside;
     let towards = fy > 0.15;
     let near_side: f32 = if ry >= 0.0 { 1.0 } else { -1.0 };
     // Which way the pose reads across the screen: right when facing east, left
@@ -1416,12 +1526,13 @@ pub fn draw_actor_frame(
         let order = [-near_side, near_side];
         for s in order {
             let i = if s < 0.0 { 0 } else { 1 };
-            let hipx = ax + rx * 1.5 * s;
-            let hipy = hip_y + ry * 1.5 * s;
+            let hipx = ax + rx * 1.5 * s + rside * 0.5;
+            let hipy = hip_y + ry * 1.5 * s + fx * p.lean_side * 0.5;
             let ffwd = p.feet[i].0;
             let lift = p.feet[i].1;
-            let fpx = ax + rx * 2.2 * s + fx * ffwd;
-            let fpy = ay + ry * 2.2 * s + fy * ffwd - lift;
+            let side = p.feet_side[i];
+            let fpx = ax + rx * 2.2 * s + fx * ffwd + rx * side;
+            let fpy = ay + ry * 2.2 * s + fy * ffwd - lift + ry * side;
             g.pline(hipx, hipy, fpx, fpy - 1.0, pal.pants, 2);
             g.p(fpx - 1.0, fpy - 1.0, pal.boots, 2, 2);
         }
