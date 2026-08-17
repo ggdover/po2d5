@@ -1584,16 +1584,40 @@ pub fn draw_actor_frame(
     } else {
         (hip_y + 2.0).round()
     };
+    // A robe hangs as a bell, but a body does not. Under cloth the stops down
+    // the torso are shoulder, chest, stomach, hip: broad across the shoulders,
+    // drawn in through the stomach, then back out again at the hips. Widening
+    // all the way down is what made it read as a sheet on a peg.
+    let torso_span = |y: f32| -> (i32, i32) {
+        let t01 = (y - sh_y) / (bottom - sh_y).max(1.0);
+        // half-widths at each stop down the body. Both edges round on their own,
+        // so a row is always symmetric about the spine — rounding an origin plus
+        // a width instead lets an even row sit half a pixel off, and the taper
+        // then only shows up on one side.
+        const ROBE: [(f32, f32); 2] = [(0.0, 2.2), (1.0, 4.6)];
+        const BODY: [(f32, f32); 7] = [
+            (0.0, 3.65),  // the shoulder line, a row broader than the chest
+            (0.143, 3.2), // chest
+            (0.30, 2.9),  // ribs
+            (0.44, 2.3),  // in under them
+            (0.72, 2.2),  // stomach, the narrowest of it
+            (0.86, 2.9),  // out again onto the hips
+            (1.0, 3.1),
+        ];
+        let stops: &[(f32, f32)] = if def.robe { &ROBE } else { &BODY };
+        let mut w2 = stops[0].1;
+        for k in stops.windows(2) {
+            if t01 >= k[0].0 {
+                let f = ((t01 - k[0].0) / (k[1].0 - k[0].0)).min(1.0);
+                w2 = k[0].1 + (k[1].1 - k[0].1) * f;
+            }
+        }
+        ((cx - w2).round() as i32, (cx + w2).round() as i32)
+    };
     let mut y = sh_y.round();
     while y <= bottom {
-        let t01 = (y - sh_y) / (bottom - sh_y).max(1.0);
-        let w2 = if def.robe {
-            2.2 + t01 * 2.4
-        } else {
-            2.4 + t01 * 1.4
-        };
-        let x0 = (cx - w2).round() as i32;
-        let x1 = (cx + w2).round() as i32;
+        let (x0, x1) = torso_span(y);
+        let hw = (x1 - x0) as f32 * 0.5;
         for x in x0..=x1 {
             if def.robe && y == bottom && (x + y as i32).rem_euclid(3) == 0 {
                 continue; // ragged hem
@@ -1601,7 +1625,7 @@ pub fn draw_actor_frame(
             g.px1(
                 x as f32,
                 y,
-                if (x as f32) > cx + w2 * 0.2 {
+                if (x as f32) > cx + hw * 0.2 {
                     pal.cloth_d
                 } else {
                     pal.cloth
@@ -1612,23 +1636,26 @@ pub fn draw_actor_frame(
     }
     // belt / trim
     if !def.robe {
+        // the belt sits on the hips, so it spans whatever the body is there
+        let by = (hip_y + 1.0).round();
+        let (bx0, bx1) = torso_span(by);
         g.p(
-            (cx - 2.0).round(),
-            (hip_y + 1.0).round(),
+            bx0 as f32,
+            by,
             pal.belt.unwrap_or(pal.cloth_d),
-            5,
+            bx1 - bx0 + 1,
             1,
         );
-        g.p(cx.round(), (hip_y + 1.0).round(), pal.trim, 1, 1);
+        g.p(cx.round(), by, pal.trim, 1, 1);
     } else {
         g.p((cx - 2.0).round(), (sh_y + 4.0).round(), pal.trim, 5, 1);
     }
-    // subtle top-left light on shoulders
+    // subtle top-left light along the shoulder line
     g.p(
-        (cx - 2.0).round(),
+        torso_span(sh_y.round()).0 as f32,
         sh_y.round(),
         shade(pal.cloth, 1.35),
-        2,
+        3,
         1,
     );
 
