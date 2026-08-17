@@ -1788,10 +1788,32 @@ pub fn draw_actor_frame(
     // whole raised thigh lands underneath the tunic — buried exactly when it is
     // doing the most work, which is why the knee lift never read. A leg that far
     // up is in front of the body anyway, so paint it again over the cloth.
+    //
+    // It goes down through a canvas of its own first and comes back outlined.
+    // Painted straight onto the body it reads as a chunk bitten out of the chest
+    // piece rather than a limb crossing in front of one — flat pants against
+    // flat mail, with nothing between them to say which is nearer. The same
+    // contour also parts it from the leg behind it.
+    //
+    // Then everything above the hip joint is cut away again. A limb stroke is
+    // centred on the bone, so half its width sits above the joint it hangs off,
+    // and on a near-horizontal thigh that half climbs into the chest piece and
+    // takes a bite out of it. Cutting after the outline rather than before
+    // leaves no contour along the cut, so the thigh passes under the armour
+    // instead of stopping dead against it.
     if !def.robe {
         for s in [-near_side, near_side] {
             if p.feet[if s < 0.0 { 0 } else { 1 }].1 > 2.4 {
-                draw_leg(g, s);
+                let mut fore = Canvas::new(g.w, g.h);
+                draw_leg(&mut fore, s);
+                fore.outline(OUTLINE_COL);
+                let cut = hip_y.round().clamp(0.0, fore.h as f32) as i32;
+                for y in 0..cut {
+                    for x in 0..fore.w {
+                        fore.px[((y * fore.w + x) * 4 + 3) as usize] = 0;
+                    }
+                }
+                g.blit(&fore, 0, 0);
             }
         }
     }
