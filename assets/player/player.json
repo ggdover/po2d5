@@ -1,0 +1,86 @@
+{
+ "fw": 96,
+ "fh": 80,
+ "ax": 48,
+ "ay": 66,
+ "dirs": 8,
+ "anims": [
+  {
+   "id": "idle",
+   "row": 0,
+   "frames": 8,
+   "fps": 8.0,
+   "looping": true
+  },
+  {
+   "id": "run",
+   "row": 8,
+   "frames": 10,
+   "fps": 16.0,
+   "looping": true
+  },
+  {
+   "id": "run_back",
+   "row": 16,
+   "frames": 10,
+   "fps": 14.0,
+   "looping": true
+  },
+  {
+   "id": "run_side_l",
+   "row": 24,
+   "frames": 10,
+   "fps": 15.0,
+   "looping": true
+  },
+  {
+   "id": "run_side_r",
+   "row": 32,
+   "frames": 10,
+   "fps": 15.0,
+   "looping": true
+  },
+  {
+   "id": "melee",
+   "row": 40,
+   "frames": 9,
+   "fps": 20.0,
+   "looping": false
+  },
+  {
+   "id": "cast",
+   "row": 48,
+   "frames": 8,
+   "fps": 14.0,
+   "looping": false
+  },
+  {
+   "id": "slam",
+   "row": 56,
+   "frames": 9,
+   "fps": 16.0,
+   "looping": false
+  },
+  {
+   "id": "leap",
+   "row": 64,
+   "frames": 8,
+   "fps": 16.0,
+   "looping": false
+  },
+  {
+   "id": "dash",
+   "row": 72,
+   "frames": 6,
+   "fps": 22.0,
+   "looping": false
+  },
+  {
+   "id": "reload",
+   "row": 80,
+   "frames": 7,
+   "fps": 12.0,
+   "looping": false
+  }
+ ]
+}

@@ -2680,6 +2680,88 @@ fn draw_dead_screen(c: &mut Canvas, game: &Game) {
     }
 }
 
+
+/// `--anim-demo` — the exile's whole animation set, played through the game's
+/// own blitter. Four facings across and two down, cycling through every
+/// animation in turn, so a sprite that is wrong in one direction or one frame
+/// has nowhere to hide.
+pub fn draw_anim_demo(g: &mut Renderer, game: &Game, sheets: &Sheets) {
+    let c = &mut g.frame;
+    c.fill(hex("#121019"));
+    let sheet = sheets.player(&game.player.eq);
+
+    // one animation at a time, long enough to watch a cycle through
+    let per = 2.6f32;
+    let list = crate::player_art::ANIMS;
+    let which = ((game.time / per) as usize) % list.len();
+    let (id, frames, fps, looping) = list[which];
+    let local = game.time % per;
+
+    // a checkerboard behind the sprites, so their silhouette and their
+    // transparent edges are both visible
+    for y in 0..VIEW_H {
+        for x in 0..VIEW_W {
+            if ((x / 8) + (y / 8)) % 2 == 0 {
+                c.fill_rect(x as f32, y as f32, 1.0, 1.0, hex("#181624"));
+            }
+        }
+    }
+
+    // direction 0 is world +x, which the isometric projection puts down and to
+    // the right — south-east on screen, not east
+    let names = ["SE", "S", "SW", "W", "NW", "N", "NE", "E"];
+    let cw = 112.0;
+    let ch = 96.0;
+    let x0 = (VIEW_WF - cw * 4.0) / 2.0;
+    let y0 = 26.0;
+    for (d, name) in names.iter().enumerate() {
+        let cx = x0 + (d % 4) as f32 * cw + cw / 2.0;
+        let cy = y0 + (d / 4) as f32 * ch + ch - 18.0;
+        c.stroke_rect(cx - cw / 2.0 + 2.0, cy - ch + 20.0, cw - 4.0, ch - 6.0, 1.0, hex("#241f30"));
+        // the ground line, so the anchor can be checked by eye
+        c.fill_rect(cx - 16.0, cy, 32.0, 1.0, hex("#3a3446"));
+        let tv = if looping {
+            local
+        } else {
+            clamp(local / (frames as f32 / fps).max(0.2), 0.0, 0.999)
+        };
+        let fi = sheet.frame_of(id, tv);
+        blit(c, sheet, id, d, fi, cx, cy, BlitOpts::new());
+        c.text_s(name, cx, cy + 4.0, hex("#5a5468"), 1.0, Align::Center);
+    }
+
+    let label = match id {
+        AnimId::Idle => "IDLE",
+        AnimId::Run => "RUN - FORWARD",
+        AnimId::RunBack => "RUN - BACKWARD",
+        AnimId::RunSideL => "RUN - SIDE-STEP LEFT",
+        AnimId::RunSideR => "RUN - SIDE-STEP RIGHT",
+        AnimId::Melee => "MELEE - GREATSWORD SLASH",
+        AnimId::Cast => "CAST",
+        AnimId::Slam => "SLAM - JUMP ATTACK",
+        AnimId::Leap => "LEAP",
+        AnimId::Dash => "DASH - SLIDE",
+        AnimId::Reload => "DRAW THE GREATSWORD",
+        _ => "?",
+    };
+    c.text_s(label, VIEW_WF / 2.0, 6.0, hex("#ffd24a"), 2.0, Align::Center);
+    c.text_s(
+        &format!(
+            "{} OF {}   {} FRAMES AT {} FPS   {}",
+            which + 1,
+            list.len(),
+            frames,
+            fps as i32,
+            if looping { "LOOPING" } else { "ONE-SHOT" }
+        ),
+        VIEW_WF / 2.0,
+        VIEW_HF - 10.0,
+        hex("#8a806c"),
+        1.0,
+        Align::Center,
+    );
+}
+
 /// `?sheets` — the spritesheet inspector, scrolling the baked sheets past
 pub fn draw_sheet_debug(g: &mut Renderer, game: &Game, sheets: &Sheets) {
     let c = &mut g.frame;

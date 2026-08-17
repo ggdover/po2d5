@@ -4603,6 +4603,20 @@ impl Sheets {
         if self.player_sheets.contains_key(&key) {
             return;
         }
+        // The exile is rendered rather than drawn: their sheet comes out of the
+        // Great Sword Pack via tools/spritegen, stored as palette indices so a
+        // gear change is a recolour instead of a re-render. Everything else in
+        // the game is still baked from code, and so is the exile if that sheet
+        // is ever unavailable.
+        if let Some(sheet) = crate::player_art::player_sheet(eq) {
+            self.player_sheets.insert(key, sheet);
+            self.player_lru.push(key);
+            if self.player_lru.len() > 10 {
+                let old = self.player_lru.remove(0);
+                self.player_sheets.remove(&old);
+            }
+            return;
+        }
         let mut def = player_actor_def(eq);
         // a repainted item icon re-tints the gear it belongs to, and a painted
         // weapon replaces the drawn one outright

@@ -3,3 +3,10 @@
 #   cargo run --release -- --export-sprites
 # and commit a pack deliberately with `git add -f` if you want it in history
 /assets/sprites
+
+# The Mixamo source pack the player sprites are rendered from. Not committed:
+# it is 22MB of third-party FBX with its own licence terms, and only the render
+# pipeline in tools/spritegen needs it. The sheet it produces
+# (assets/player/player.png) IS committed, because the build compiles it in.
+# Drop the pack back here to re-render.
+/Great Sword Pack

@@ -26,6 +26,8 @@ mod inventory;
 mod items;
 mod minimap;
 mod passives;
+mod player_art;
+mod player_palette;
 mod sfx;
 mod skills;
 mod sprite_assets;
@@ -92,6 +94,8 @@ struct Flags {
     biome: Option<String>,
     /// render for N frames, print the frame time, and quit
     fps: u32,
+    /// play the exile's whole animation set, in every facing
+    anim_demo: bool,
 }
 
 fn parse_flags() -> Flags {
@@ -132,6 +136,7 @@ fn parse_flags() -> Flags {
             "ui" => f.ui = next_value(&mut i),
             "biome" => f.biome = next_value(&mut i),
             "fps" => f.fps = next_value(&mut i).and_then(|v| v.parse().ok()).unwrap_or(600),
+            "anim-demo" => f.anim_demo = true,
             _ => {}
         }
         i += 1;
@@ -389,8 +394,14 @@ fn setup(
         game::start_run(&mut g, &mut sheets);
     }
 
+    // in the animation demo the warp is a seek, not a simulation: it picks
+    // which animation the cycle is showing
+    if flags.anim_demo {
+        g.time = flags.warp as f32;
+    }
+
     // --- ?warp=N: simulate N seconds instantly, for headless QA ---
-    if flags.warp > 0 && g.state != GameState::Title {
+    if flags.warp > 0 && g.state != GameState::Title && !flags.anim_demo {
         let mut input = GameInput::default();
         let steps = flags.warp * 60;
         for _ in 0..steps {
@@ -550,6 +561,12 @@ fn step_game(
     g.shx = 0.0;
     g.shy = 0.0;
 
+    if flags.anim_demo {
+        sheets.0.ensure_player_sheet(&g.player.eq);
+        game::draw_anim_demo(&mut renderer.0, g, &sheets.0);
+        g.time += dt;
+        return;
+    }
     if flags.sheets {
         game::draw_sheet_debug(&mut renderer.0, g, &sheets.0);
         g.time += dt;

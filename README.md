@@ -217,17 +217,94 @@ four gaits, picked from the angle between the aim and the `WASD` direction:
 | Movement, relative to the aim | Gait |
 |-------------------------------|------|
 | within 67.5 degrees | run — long stride along the facing, leaning into it |
-| more than 112.5 degrees off | backpedal — short wary steps that never get ahead of the hips, weight back, guard up |
-| the 90 degrees either side | side-step — feet crossing and widening across the facing, body leaning into the travel |
+| more than 112.5 degrees off | backpedal — short wary steps, weight back, guard up |
+| the 90 degrees either side | side-step — feet crossing across the facing |
 
-Each is a real baked animation in all eight facings, so backing away from
-something while still pointing a crossbow at it looks like backing away, and
-circling a pack looks like circling it. The two side-steps are true mirrors of
-each other: the same cycle with its sign flipped.
+Each is a real animation in all eight facings, so backing away from something
+while still pointing a crossbow at it looks like backing away, and circling a
+pack looks like circling. That is thirty-two combinations — eight directions to
+face, four directions to travel — and all thirty-two are drawn.
 
-The legs are posed from two axes now — along the facing, and across it — which
-is what a side-step needs and what the old single-axis pose could not express.
+## The exile is rendered, not drawn
 
+Every other actor in the game is baked out of code at boot. The player is not.
+Their sheet comes from **Great Sword Pack**: a 3D character run through
+fifty-one motion-captured clips, shot on an isometric camera, and rasterised
+down to sprites. The rig that does it is in `tools/spritegen/`.
+
+```
+pip install bpy                                                      # Blender, headless
+python3 tools/spritegen/render.py "Great Sword Pack" assets/player   # 760 poses, x2 passes
+python3 tools/spritegen/sheet.py assets/player                       # -> player.png
+python3 tools/spritegen/demo3d.py "Great Sword Pack" demo.png        # the 3D grid
+python3 tools/spritegen/check_facing.py "Great Sword Pack"           # prove the maths
+python3 tools/spritegen/rootmotion.py "Great Sword Pack"             # which clip goes which way
+```
+
+The pack itself is not in the repo — it is third-party FBX with its own licence
+terms, and only the pipeline needs it. Put it back at `Great Sword Pack/` to
+re-render. The sheet it produces *is* committed, because the build compiles it
+straight into the binary.
+
+**The camera is the game's own projection.** The game maps world to screen with
+`sx=(x-y)*16, sy=(x+y)*8`, which is a 2:1 dimetric view: azimuth 45 degrees and
+an elevation whose sine is exactly one half, so 30 degrees. The render camera is
+orthographic at exactly that, which is why the sprites sit in the world instead
+of on top of it.
+
+**The sword is not in the pack.** Mixamo ships the animations but the Y Bot
+carries nothing, so every clip is miming. A greatsword is built out of boxes and
+fitted into the right fist each frame — measured, not guessed: through every
+clip the hands stay a fixed 0.20 m apart along the grip, and that axis lines up
+with the hand bone's -Z, so the blade runs along it and the left hand falls onto
+the grip below the right.
+
+**Root motion comes out.** A run clip travels a couple of metres; a sprite has
+to stay under the camera. Each frame is recentred on the hips — horizontally
+only, so a jump still leaves the ground.
+
+**Two render passes, not one.** Every frame is shot twice: once lit, and once
+with every material replaced by a flat identifying colour. Matching them up
+means a pixel's material is *known* rather than guessed from its hue, so a dark
+fold of cloth cannot quantise into the leather ramp.
+
+**The shading bands are global.** Each palette group's luminance is measured
+across all 760 frames at once and split into bands there, rather than per frame.
+A surface that keeps the same shade from frame to frame is what stops the sprite
+boiling as it animates.
+
+**Gear still changes how you look.** The sheet is stored as palette *indices*,
+not colours, in groups — cloth, hood, leather, steel, gold, grip. Putting on
+crusader plate retints the cloth ramp, a great helm retints the hood, and a vaal
+blade retints the steel and puts its glow on the edge of the blade. A gear swap
+is a pass through a 22-entry lookup, not a re-render.
+
+The sheet is compiled into the binary, so the game is still a single file with
+nothing to lose. If it ever fails to decode, the old procedural baker is still
+there and still draws the exile.
+
+### Which clip plays what
+
+| Animation | Frames | Clip |
+|-----------|--------|------|
+| idle | 8 | great sword idle |
+| run | 10 | great sword run (2) — measured *forward* |
+| run backward | 10 | great sword run — measured *backward* |
+| side-step left | 10 | great sword strafe (3) |
+| side-step right | 10 | great sword strafe (4) |
+| melee | 9 | great sword slash |
+| cast | 8 | spell cast |
+| slam | 9 | great sword jump attack |
+| leap | 8 | great sword jump |
+| dash | 6 | great sword slide attack |
+| draw | 7 | draw a great sword 1 |
+
+Mixamo's names do not say which way a clip travels, so `rootmotion.py` measures
+where the hips actually go and reports forward, backward or which side.
+
+`--anim-demo` plays the whole set in every facing, in the game's own blitter.
+
+### The library
 ### The library
 
 Press `G` in-game for the library: every modular component in the game on one
