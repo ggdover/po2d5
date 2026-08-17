@@ -1306,6 +1306,26 @@ pub fn draw_weapon_shape(
 // the humanoid itself
 // ---------------------------------------------------------------------------
 
+/// A limb that thins along its length: `w0` px across at the start, `w1` at the
+/// end. A leg drawn at one thickness reads as a grub; the taper from thigh to
+/// ankle is most of what makes it read as a leg. The trailing edge is dropped a
+/// shade so the taper reads as round rather than as a flat wedge.
+fn taper_limb(g: &mut Canvas, x0: f32, y0: f32, x1: f32, y1: f32, col: Rgba, w0: f32, w1: f32) {
+    let n = (((x1 - x0).abs().max((y1 - y0).abs())).max(1.0) * 2.0) as i32;
+    let dark = shade(col, 0.78);
+    for i in 0..=n {
+        let t = i as f32 / n as f32;
+        let x = x0 + (x1 - x0) * t;
+        let y = y0 + (y1 - y0) * t;
+        let w = (w0 + (w1 - w0) * t).round().max(1.0) as i32;
+        let off = (w - 1) as f32 / 2.0;
+        g.p(x - off, y - off, col, w, w);
+        if w >= 2 {
+            g.p(x + off, y - off, dark, 1, w);
+        }
+    }
+}
+
 pub fn draw_actor_frame(
     g: &mut Canvas,
     ax0: f32,
@@ -1522,6 +1542,8 @@ pub fn draw_actor_frame(
     }
 
     // -- legs (hidden under a robe) --
+    // Thigh, calf and boot are three separate masses, not one tube: heavy at the
+    // hip, down to a single pixel at the ankle, and back out again for the foot.
     if !def.robe {
         let order = [-near_side, near_side];
         for s in order {
@@ -1533,8 +1555,26 @@ pub fn draw_actor_frame(
             let side = p.feet_side[i];
             let fpx = ax + rx * 2.2 * s + fx * ffwd + rx * side;
             let fpy = ay + ry * 2.2 * s + fy * ffwd - lift + ry * side;
-            g.pline(hipx, hipy, fpx, fpy - 1.0, pal.pants, 2);
+            // the ankle sits a boot's height above the ground contact
+            let akx = fpx;
+            let aky = fpy - 2.0;
+            // the knee rides a touch high and leads the stride, so the shin
+            // swings under a thigh that stays planted on the hip
+            let knx = hipx + (akx - hipx) * 0.42 + fx * 0.4;
+            let kny = hipy + (aky - hipy) * 0.46 + fy * 0.2;
+            taper_limb(g, hipx, hipy, knx, kny, pal.pants, 3.4, 2.4);
+            taper_limb(g, knx, kny, akx, aky, pal.pants, 2.4, 1.0);
+            // boot: a heel block under the ankle, and a toe cap reaching along
+            // the facing — toward the camera it steps a row down the screen,
+            // away from it the toe is hidden behind the heel
             g.p(fpx - 1.0, fpy - 1.0, pal.boots, 2, 2);
+            g.p(
+                (fpx - 1.0 + fx * 1.6).round(),
+                (fpy + fy.max(0.0) * 0.8).round(),
+                shade(pal.boots, 1.18),
+                2,
+                1,
+            );
         }
     }
 
