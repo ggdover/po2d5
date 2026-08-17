@@ -625,24 +625,44 @@ pub fn actor_pose(def: &ActorDef, anim: AnimId, t: f32, f: usize) -> Pose {
         AnimId::Run => {
             let ph = t * TAU;
             let spd = if def.hunch { 0.8 } else { 1.0 };
-            // A run, not a shuffle. The stride reaches well past the hips, and
-            // the swinging foot comes right up off the floor instead of skimming
-            // it — `cos` is positive over exactly the half-cycle the foot is
-            // travelling forward, and the fractional power holds it up near the
-            // top of that arc rather than passing straight through.
+            // What separates a run from a walk is not stride length, it is that
+            // the back foot has left the ground before the front one lands. A
+            // foot airborne for exactly half the cycle can never do that — the
+            // two are half a cycle apart, so one is always down. Opening the
+            // window past the halfway mark is the whole trick: with AIR at 0.45
+            // each foot flies for 65% of the cycle, which leaves a third of
+            // every stride with neither foot on the floor.
+            const AIR: f32 = 0.45;
+            let fly = (-AIR).acos(); // mid-swing to takeoff, in phase
+            let span = 5.0 * spd; // how far ahead of and behind the hips a foot gets
             let stride = |a: f32| -> (f32, f32) {
-                (a.sin() * 5.0 * spd, a.cos().max(0.0).powf(0.6) * 2.4 * spd)
+                let u = (a + PI).rem_euclid(TAU) - PI; // -PI..PI, mid-swing at 0
+                let lift = ((u.cos() + AIR) / (1.0 + AIR)).max(0.0).powf(0.45) * 2.8 * spd;
+                let fwd = if u.abs() <= fly {
+                    // in the air: eased, so the foot settles into the ground
+                    // rather than arriving at full speed
+                    let s = (u + fly) / (2.0 * fly);
+                    span * (2.0 * (s * s * (3.0 - 2.0 * s)) - 1.0)
+                } else {
+                    // on the ground: the floor is not moving, so the foot tracks
+                    // straight back under the body at a constant rate
+                    let v = if u > 0.0 { u - fly } else { u + TAU - fly };
+                    span * (1.0 - v / (PI - fly))
+                };
+                (fwd, lift)
             };
             p.feet[0] = stride(ph);
             p.feet[1] = stride(ph + PI);
-            // The bounce a run has and a walk does not: the whole body leaves
-            // the floor as the legs pass under it, and the hips sink as they
-            // spread out again. The shoulders sink less than the hips, so the
-            // torso compresses into the stride instead of riding it rigidly.
-            p.y_off = -ph.cos().abs() * 0.9;
-            p.crouch = ph.sin().abs() * 1.0;
-            p.bob = -ph.sin().abs() * 0.4;
-            p.lean = 2.4;
+            // The body rides that: lowest over a planted foot, where the leg is
+            // folded under it, and up off the floor through the flight. Crouch
+            // moves the hips and not the feet, so a planted foot stays where it
+            // was put; y_off moves everything, feet included, which is only ever
+            // right while nothing is touching the ground — so it is driven by
+            // whichever foot is lower, and that is zero unless both are up.
+            p.crouch = ph.cos().abs() * 1.0;
+            p.bob = ph.cos().abs() * 0.3;
+            p.y_off = -p.feet[0].1.min(p.feet[1].1) * 0.55;
+            p.lean = 2.6;
             if def.arms_forward {
                 p.hands = [
                     hand(3.0 + ph.sin() * 0.8, 0.5, 5.5),
@@ -1558,46 +1578,47 @@ pub fn draw_actor_frame(
     // -- legs (hidden under a robe) --
     // Thigh, calf and boot are three separate masses, not one tube: heavy at the
     // hip, down to a single pixel at the ankle, and back out again for the foot.
+    let draw_leg = |g: &mut Canvas, s: f32| {
+        let i = if s < 0.0 { 0 } else { 1 };
+        let hipx = ax + rx * 1.5 * s + rside * 0.5;
+        let hipy = hip_y + ry * 1.5 * s + fx * p.lean_side * 0.5;
+        let ffwd = p.feet[i].0;
+        let lift = p.feet[i].1;
+        let side = p.feet_side[i];
+        // A foot off the ground is mid-swing, and a swinging foot travels an arc
+        // rather than a straight line: it reaches ahead as it rises and settles
+        // back as it comes down. `lift` is zero at both ends of the swing, so
+        // where the foot takes off and lands is untouched.
+        let drive = lift * 1.05;
+        let reach = ffwd + drive * 0.55;
+        let fpx = ax + rx * 2.2 * s + fx * reach + rx * side;
+        let fpy = ay + ry * 2.2 * s + fy * reach - lift + ry * side;
+        // the ankle sits a boot's height above the ground contact
+        let akx = fpx;
+        let aky = fpy - 2.0;
+        // The knee leads that swing, reaching further along the facing than the
+        // foot does and riding higher than a straight hip-to-ankle split would
+        // put it — the thigh drives up and the shin hangs off it. Without this
+        // the whole leg slides forward in one piece, which is the shuffle.
+        let knx = hipx + (akx - hipx) * 0.42 + fx * (0.4 + drive);
+        let kny = hipy + (aky - hipy) * 0.46 + fy * (0.2 + drive * 0.5) - lift * 0.18;
+        taper_limb(g, hipx, hipy, knx, kny, pal.pants, 3.4, 2.4);
+        taper_limb(g, knx, kny, akx, aky, pal.pants, 2.4, 1.0);
+        // boot: a heel block under the ankle, and a toe cap reaching along the
+        // facing — toward the camera it steps a row down the screen, away from
+        // it the toe is hidden behind the heel
+        g.p(fpx - 1.0, fpy - 1.0, pal.boots, 2, 2);
+        g.p(
+            (fpx - 1.0 + fx * 1.6).round(),
+            (fpy + fy.max(0.0) * 0.8).round(),
+            shade(pal.boots, 1.18),
+            2,
+            1,
+        );
+    };
     if !def.robe {
-        let order = [-near_side, near_side];
-        for s in order {
-            let i = if s < 0.0 { 0 } else { 1 };
-            let hipx = ax + rx * 1.5 * s + rside * 0.5;
-            let hipy = hip_y + ry * 1.5 * s + fx * p.lean_side * 0.5;
-            let ffwd = p.feet[i].0;
-            let lift = p.feet[i].1;
-            let side = p.feet_side[i];
-            // A foot off the ground is mid-swing, and a swinging foot travels an
-            // arc rather than a straight line: it reaches ahead as it rises and
-            // settles back as it comes down. `lift` is zero at both ends of the
-            // swing, so where the foot takes off and lands is untouched.
-            let drive = lift * 0.7;
-            let reach = ffwd + drive * 0.55;
-            let fpx = ax + rx * 2.2 * s + fx * reach + rx * side;
-            let fpy = ay + ry * 2.2 * s + fy * reach - lift + ry * side;
-            // the ankle sits a boot's height above the ground contact
-            let akx = fpx;
-            let aky = fpy - 2.0;
-            // The knee leads that swing, reaching further along the facing than
-            // the foot does and riding higher than a straight hip-to-ankle split
-            // would put it — the thigh drives up and the shin hangs off it.
-            // Without this the whole leg slides forward in one piece, which is
-            // the shuffle.
-            let knx = hipx + (akx - hipx) * 0.42 + fx * (0.4 + drive);
-            let kny = hipy + (aky - hipy) * 0.46 + fy * (0.2 + drive * 0.5) - lift * 0.22;
-            taper_limb(g, hipx, hipy, knx, kny, pal.pants, 3.4, 2.4);
-            taper_limb(g, knx, kny, akx, aky, pal.pants, 2.4, 1.0);
-            // boot: a heel block under the ankle, and a toe cap reaching along
-            // the facing — toward the camera it steps a row down the screen,
-            // away from it the toe is hidden behind the heel
-            g.p(fpx - 1.0, fpy - 1.0, pal.boots, 2, 2);
-            g.p(
-                (fpx - 1.0 + fx * 1.6).round(),
-                (fpy + fy.max(0.0) * 0.8).round(),
-                shade(pal.boots, 1.18),
-                2,
-                1,
-            );
+        for s in [-near_side, near_side] {
+            draw_leg(g, s);
         }
     }
 
@@ -1727,6 +1748,19 @@ pub fn draw_actor_frame(
             );
         }
         _ => {}
+    }
+
+    // -- a driven knee comes in front of the body --
+    // The hip joint sits two rows above the hem, so at the top of a swing the
+    // whole raised thigh lands underneath the tunic — buried exactly when it is
+    // doing the most work, which is why the knee lift never read. A leg that far
+    // up is in front of the body anyway, so paint it again over the cloth.
+    if !def.robe {
+        for s in [-near_side, near_side] {
+            if p.feet[if s < 0.0 { 0 } else { 1 }].1 > 1.8 {
+                draw_leg(g, s);
+            }
+        }
     }
 
     // -- arms --
