@@ -625,10 +625,24 @@ pub fn actor_pose(def: &ActorDef, anim: AnimId, t: f32, f: usize) -> Pose {
         AnimId::Run => {
             let ph = t * TAU;
             let spd = if def.hunch { 0.8 } else { 1.0 };
-            p.feet[0] = (ph.sin() * 3.0 * spd, ph.cos().max(0.0) * 2.0);
-            p.feet[1] = ((ph + PI).sin() * 3.0 * spd, (ph + PI).cos().max(0.0) * 2.0);
-            p.bob = -ph.sin().abs() * 1.4;
-            p.lean = 1.5;
+            // A run, not a shuffle. The stride reaches well past the hips, and
+            // the swinging foot comes right up off the floor instead of skimming
+            // it — `cos` is positive over exactly the half-cycle the foot is
+            // travelling forward, and the fractional power holds it up near the
+            // top of that arc rather than passing straight through.
+            let stride = |a: f32| -> (f32, f32) {
+                (a.sin() * 5.0 * spd, a.cos().max(0.0).powf(0.6) * 2.4 * spd)
+            };
+            p.feet[0] = stride(ph);
+            p.feet[1] = stride(ph + PI);
+            // The bounce a run has and a walk does not: the whole body leaves
+            // the floor as the legs pass under it, and the hips sink as they
+            // spread out again. The shoulders sink less than the hips, so the
+            // torso compresses into the stride instead of riding it rigidly.
+            p.y_off = -ph.cos().abs() * 0.9;
+            p.crouch = ph.sin().abs() * 1.0;
+            p.bob = -ph.sin().abs() * 0.4;
+            p.lean = 2.4;
             if def.arms_forward {
                 p.hands = [
                     hand(3.0 + ph.sin() * 0.8, 0.5, 5.5),
@@ -636,8 +650,8 @@ pub fn actor_pose(def: &ActorDef, anim: AnimId, t: f32, f: usize) -> Pose {
                 ];
             } else {
                 p.hands = [
-                    hand((ph + PI).sin() * 2.4, 1.0, 4.0),
-                    hand(ph.sin() * 2.4, 1.0, 4.0),
+                    hand((ph + PI).sin() * 3.4, 1.0, 4.6),
+                    hand(ph.sin() * 3.4, 1.0, 4.6),
                 ];
             }
             // weapon stays up in front, riding the stride
@@ -1553,15 +1567,24 @@ pub fn draw_actor_frame(
             let ffwd = p.feet[i].0;
             let lift = p.feet[i].1;
             let side = p.feet_side[i];
-            let fpx = ax + rx * 2.2 * s + fx * ffwd + rx * side;
-            let fpy = ay + ry * 2.2 * s + fy * ffwd - lift + ry * side;
+            // A foot off the ground is mid-swing, and a swinging foot travels an
+            // arc rather than a straight line: it reaches ahead as it rises and
+            // settles back as it comes down. `lift` is zero at both ends of the
+            // swing, so where the foot takes off and lands is untouched.
+            let drive = lift * 0.7;
+            let reach = ffwd + drive * 0.55;
+            let fpx = ax + rx * 2.2 * s + fx * reach + rx * side;
+            let fpy = ay + ry * 2.2 * s + fy * reach - lift + ry * side;
             // the ankle sits a boot's height above the ground contact
             let akx = fpx;
             let aky = fpy - 2.0;
-            // the knee rides a touch high and leads the stride, so the shin
-            // swings under a thigh that stays planted on the hip
-            let knx = hipx + (akx - hipx) * 0.42 + fx * 0.4;
-            let kny = hipy + (aky - hipy) * 0.46 + fy * 0.2;
+            // The knee leads that swing, reaching further along the facing than
+            // the foot does and riding higher than a straight hip-to-ankle split
+            // would put it — the thigh drives up and the shin hangs off it.
+            // Without this the whole leg slides forward in one piece, which is
+            // the shuffle.
+            let knx = hipx + (akx - hipx) * 0.42 + fx * (0.4 + drive);
+            let kny = hipy + (aky - hipy) * 0.46 + fy * (0.2 + drive * 0.5) - lift * 0.22;
             taper_limb(g, hipx, hipy, knx, kny, pal.pants, 3.4, 2.4);
             taper_limb(g, knx, kny, akx, aky, pal.pants, 2.4, 1.0);
             // boot: a heel block under the ankle, and a toe cap reaching along
